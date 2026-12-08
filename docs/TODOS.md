@@ -93,13 +93,11 @@ is published somewhere linkable. These go out from your accounts.
 
 ## 3. Just needs doing
 
-### 3a. Map load order and honest load metrics (medium)
+### 3a. Map load performance follow-up (medium)
 
-Items A and G of `docs/perf-plan-2026-12.md`: add the ZIP source at style load, replace the
-painter's `isStyleLoaded` gate with a "ZIP tiles in view rendered" signal, keep the snapshot
-off the line until colour is up, preload the map chunk, and reuse the tileset's first 16 KB.
-Fix the bench's painted check and data-byte threshold first. Measured target on slow 4G: full
-colour 19.2 s to about 13 s.
+Keep the snapshot off the first-colour path in the separate snapshot change. Run the browser
+benchmark from items A and G of `docs/perf-plan-2026-12.md` and verify basemap failure,
+the shared ZIP links, and export in a browser.
 
 ### 3b. Split the snapshot into browser packs (large)
 

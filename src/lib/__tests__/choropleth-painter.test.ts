@@ -76,14 +76,25 @@ function storeFor(zips: string[], values: (number | null)[], scale = 1): ZipTabl
 function fakeMap() {
   const state = new Map<string, Record<string, unknown>>();
   const paintWrites: Array<[string, string, unknown]> = [];
+  const events = new Map<string, Set<(payload?: unknown) => void>>();
   let featureStateWrites = 0;
   return {
     state,
     paintWrites,
+    events,
+    on(event: string, fn: (payload?: unknown) => void) {
+      if (!events.has(event)) events.set(event, new Set());
+      events.get(event)!.add(fn);
+    },
+    off: (event: string, fn: (payload?: unknown) => void) => events.get(event)?.delete(fn),
+    emit: (event: string, payload?: unknown) => [...(events.get(event) ?? [])].forEach(fn => fn(payload)),
+    triggerRepaint: vi.fn(),
     get featureStateWrites() { return featureStateWrites; },
     getLayer: () => ({}),
     getSource: () => ({}),
-    isStyleLoaded: () => true,
+    isStyleLoaded: () => false,
+    isSourceLoaded: vi.fn<(id: string) => boolean>().mockReturnValue(false),
+    queryRenderedFeatures: vi.fn(() => [] as Array<{ state: { k: number } }>),
     getZoom: () => 4,
     setFeatureState: (
       target: { id: string }, value: Record<string, unknown>,
@@ -140,28 +151,6 @@ beforeEach(() => {
 });
 
 describe("the paint expression is constant", () => {
-  it("reports completion after rendering and cancels a superseded completion", () => {
-    const callbacks = new Set<() => void>();
-    const map = { ...fakeMap(),
-      on: (_event: string, fn: () => void) => callbacks.add(fn),
-      off: (_event: string, fn: () => void) => callbacks.delete(fn),
-      triggerRepaint: vi.fn(),
-    };
-    const painter = new ChoroplethPainter(map as never);
-    const first = vi.fn();
-    const second = vi.fn();
-    const data = makeData(2, () => ({ zhvi: 100, median_sale_price: 120 }));
-    painter.schedule(sourceFor(data, "zhvi"), first);
-    drain();
-    expect(first).not.toHaveBeenCalled();
-    painter.schedule(sourceFor(data, "median_sale_price"), second);
-    drain();
-    [...callbacks].forEach(fn => fn());
-    expect(first).not.toHaveBeenCalled();
-    expect(second).toHaveBeenCalledOnce();
-    painter.dispose();
-    expect(callbacks.size).toBe(0);
-  });
   it("has one branch per class plus a no-data fallback", () => {
     const expr = classPaintExpression();
     expect(expr[0]).toBe("match");
@@ -188,12 +177,67 @@ describe("the paint expression is constant", () => {
 });
 
 describe("ChoroplethPainter", () => {
-  it("writes every ZIP, not only the visible ones", () => {
+  it("writes every ZIP before the style and tiles finish loading", () => {
     const data = makeData(50, (i) => ({ zhvi: 100_000 + i * 10_000 }));
     const map = fakeMap();
     new ChoroplethPainter(map as never).schedule(sourceFor(data, "zhvi"));
     drain();
     expect(map.state.size).toBe(50);
+  });
+
+  it("marks the first coloured ZIP separately and reports completion after ZIP tiles render", () => {
+    performance.clearMarks("map:firstZipColour");
+    performance.clearMarks("map:allZipColour");
+    const map = fakeMap();
+    const painter = new ChoroplethPainter(map as never);
+    const onPainted = vi.fn();
+    const data = makeData(2, () => ({ zhvi: 100 }));
+    painter.schedule(sourceFor(data, "zhvi"), onPainted);
+    drain();
+    map.emit("sourcedata", { sourceId: "zips", isSourceLoaded: true, sourceDataType: "metadata" });
+    map.emit("render");
+    expect(onPainted).not.toHaveBeenCalled();
+    expect(performance.getEntriesByName("map:firstZipColour")).toHaveLength(0);
+    expect(performance.getEntriesByName("map:allZipColour")).toHaveLength(0);
+
+    painter.schedule(sourceFor(data, "zhvi"), onPainted);
+    drain();
+    expect(map.featureStateWrites).toBe(2);
+    map.emit("sourcedata", { sourceId: "zips", tile: { state: "loaded" } });
+    map.queryRenderedFeatures.mockReturnValue([{ state: { k: 0 } }]);
+    map.emit("render");
+    expect(performance.getEntriesByName("map:firstZipColour")).toHaveLength(1);
+    expect(onPainted).not.toHaveBeenCalled();
+
+    map.isSourceLoaded.mockImplementation((id) => id === "zips");
+    map.emit("sourcedata", { sourceId: "zips", isSourceLoaded: true });
+    expect(onPainted).not.toHaveBeenCalled();
+    map.emit("render");
+    map.emit("render");
+    expect(onPainted).toHaveBeenCalledOnce();
+    expect(performance.getEntriesByName("map:allZipColour")).toHaveLength(1);
+  });
+
+  it("finishes a switch on the next render with loaded ZIP tiles and cancels the previous switch", () => {
+    const map = fakeMap();
+    const painter = new ChoroplethPainter(map as never);
+    const first = vi.fn();
+    const second = vi.fn();
+    const data = makeData(2, () => ({ zhvi: 100, median_sale_price: 120 }));
+    painter.schedule(sourceFor(data, "zhvi"), first);
+    drain();
+    map.emit("render");
+    expect(first).not.toHaveBeenCalled();
+    map.isSourceLoaded.mockReturnValue(true);
+    painter.schedule(sourceFor(data, "median_sale_price"), second);
+    drain();
+    expect(second).not.toHaveBeenCalled();
+    map.emit("render");
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledOnce();
+    painter.dispose();
+    expect(map.events.get("render")?.size).toBe(0);
+    expect(map.events.get("sourcedata")?.size).toBe(0);
   });
 
   it("never rewrites a paint property", () => {

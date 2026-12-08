@@ -112,10 +112,16 @@ test("the ranked lists are the extremes of the rankable ZIPs, in order, and neve
 });
 
 test("the methodology shell is the app shell with the page's own title and canonical", () => {
-  const html = methodologyShell(readFileSync("index.html", "utf8"), "/Domapus/");
+  const shell = readFileSync("index.html", "utf8").replace("</head>",
+    '  <link rel="modulepreload" href="/Domapus/assets/Index-123.js" data-map-preload>\n' +
+    '  <link rel="modulepreload" href="/Domapus/assets/maplibre-456.js" data-map-preload>\n' +
+    '  <link rel="modulepreload" href="/Domapus/assets/shared-789.js">\n</head>');
+  const html = methodologyShell(shell, "/Domapus/");
   assert.match(html, /<title>Methodology \| Domapus<\/title>/);
   assert.match(html, /<link rel="canonical" href="https:\/\/jasperwchen.github.io\/Domapus\/methodology\/"/);
   assert.match(html, /<meta property="og:url" content="https:\/\/jasperwchen.github.io\/Domapus\/methodology\/"/);
   // The boot script must still recognise the path, or the page fetches the map's data.
   assert.ok(html.includes("var mapless = /\\/methodology\\/?$/.test(location.pathname);"));
+  assert.doesNotMatch(html, /data-map-preload|\/assets\/(Index|maplibre)-/);
+  assert.match(html, /\/assets\/shared-789\.js/);
 });

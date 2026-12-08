@@ -63,6 +63,19 @@ export default defineConfig(({ mode, command }) => {
       },
     },
     plugins: [react(), {
+      name: "preload-map-route",
+      transformIndexHtml(_html, { bundle }) {
+        return Object.values(bundle ?? {}).flatMap((chunk) => {
+          if (chunk.type !== "chunk" ||
+              (chunk.name !== "maplibre" && !chunk.facadeModuleId?.endsWith("/src/pages/Index.tsx"))) return [];
+          return [{
+            tag: "link",
+            attrs: { rel: "modulepreload", crossorigin: true, href: resolvedBase + chunk.fileName, "data-map-preload": true },
+            injectTo: "head" as const,
+          }];
+        });
+      },
+    }, {
       name: "stage-public",
       async writeBundle(options) {
         await stagePublic(options.dir ?? "dist", /^https?:/.test(process.env.VITE_DATA_BASE ?? ""));

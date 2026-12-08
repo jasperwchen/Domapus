@@ -26,7 +26,7 @@ import { setHistoryRelease } from "@/lib/history";
 import { formatPeriod, formatRedfinWindow } from "@/lib/data-dates";
 import { PAINTED_METRICS } from "@/lib/metrics";
 import { MobileBottomSheet } from "./MobileBottomSheet";
-import { beginMetricSwitch } from "@/lib/perf";
+import { beginMetricSwitch, mark } from "@/lib/perf";
 import { buildMetroIndex, metroBounds } from "@/lib/metros";
 import type { MetroHighlight } from "./MapLibreMap";
 import { track, trackOnce } from "@/lib/analytics";
@@ -211,6 +211,7 @@ export function HousingDashboard() {
         if (!alive) return;
         setHistoryRelease(manifest);
         setStore(ZipTable.from(result.header, result.buffers));
+        mark("data:storeReady");
       } catch (error: unknown) {
         console.error("[HousingDashboard] Failed to load housing data:", error);
         // A failed snapshot degrades hover and search; it does NOT blank the map,
@@ -406,16 +407,21 @@ export function HousingDashboard() {
     hasUserInteractedRef.current = true;
   }, []);
 
+  const refreshVisible = useCallback(() => {
+    if (!autoScaleRef.current) return;
+    const loaded = lastLoadedRef.current;
+    const bounds = lastBoundsRef.current;
+    if (loaded && bounds) recomputeVisible(loaded, bounds);
+  }, [recomputeVisible]);
+
   // Toggling on re-reads the last move's tiles and bounds instead of waiting for a pan.
   useEffect(() => {
     if (!autoScale) {
       setVisibleRows(null);
       return;
     }
-    const loaded = lastLoadedRef.current;
-    const bounds = lastBoundsRef.current;
-    if (loaded && bounds) recomputeVisible(loaded, bounds);
-  }, [autoScale, selectedMetric, recomputeVisible]);
+    refreshVisible();
+  }, [autoScale, selectedMetric, refreshVisible]);
 
   // EXACTLY ONE class authority is live at a time. Constructing a source bumps
   // its epoch; the painter sees a new epoch and rewrites the full ZIP set, so the
@@ -559,6 +565,7 @@ export function HousingDashboard() {
               loadingProgress={progress}
               classSource={classSource}
               onMapMove={handleMapMove}
+              onZipTilesLoaded={refreshVisible}
               onUserInteraction={handleUserInteraction}
               showLisa={showLisa}
               initialCenter={initialUrlState.lng !== undefined && initialUrlState.lat !== undefined ? [initialUrlState.lng, initialUrlState.lat] : undefined}

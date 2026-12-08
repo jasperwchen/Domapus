@@ -12,6 +12,10 @@ export function mark(name: string): void {
   }
 }
 
+export function markOnce(name: string): void {
+  if (PERF && !performance.getEntriesByName(name, "mark").length) mark(name);
+}
+
 let switchSequence = 0;
 let pendingSwitch: { id: number; metric: string; start: string } | null = null;
 

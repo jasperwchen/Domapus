@@ -33,6 +33,8 @@ rewrites arguments beginning with `/` into Windows paths.
     Runs           10 + 1 discarded warm-up; report MEDIAN and p95
     Map view       PINNED via ?lat=39.5&lng=-98.35&zoom=4&metric=zhvi
 
+On Apple M-series hardware, `--cpu 4` behaves like a decent laptop. Use `--cpu 10` to `--cpu 15` as a low-end phone proxy.
+
 **View pinning is not optional.** PMTiles fetches by HTTP range request, so tile
 traffic depends on the viewport. Unpinned, tile volume swamps every other signal
 and runs are not comparable.
@@ -53,35 +55,34 @@ requests do not appear in the main thread's resource timing. Reported 2.25 MB;
 the truth is 5.27 MB. Now collected from Playwright's `response` events, which
 do see worker traffic.
 
-**2. `networkidle` fires too early.** The full dataset is deferred behind
-`requestIdleCallback`, so it *starts* after the network first goes quiet.
-Measuring to `networkidle` missed the single largest cost entirely. The harness
-now waits until the resource count stops growing for three consecutive checks.
-
-Paint detection also cannot use `gl.readPixels` — MapLibre creates its context
-without `preserveDrawingBuffer`, so the buffer reads back cleared after
-compositing. It screenshots a centre crop and uses PNG size as a proxy for pixel
-variety, which also works for the non-WebGL Leaflet-era builds.
+**2. `networkidle` fires too early.** A delayed data request can start after the
+network first goes quiet. The harness waits for full ZIP colour and for the
+details store, then lets the resource count settle before totaling transfer.
 
 ## Metrics
 
-Everything is browser-native, so the harness runs against **any** build —
-including historical commits that cannot be instrumented.
+Each run needs `map:allZipColour` and `data:storeReady` to be valid. Historical
+builds without those marks need their original harness.
 
 | Metric | Why |
 |---|---|
 | **TBT** | headline. Sum of long-task time beyond 50 ms — the blocked main thread |
 | LCP | payload → first meaningful paint |
+| First ZIP colour | first render with a coloured ZIP |
+| All ZIP colour | first render with the class writes done and the ZIP source loaded for the view |
+| Hover ready | the ZIP details store is ready |
 | max long task | worst single stall |
 | transfer + by kind | payload work, split js / data-json / pmtiles / basemap |
 | JS heap | in-memory model cost |
 | metric switch | interaction cost — the choropleth re-application path |
 | CLS | layout stability |
 
-`performance.measure` marks are collected when present and ignored when absent,
-so instrumented builds get extra detail without breaking historical runs.
+The harness also collects `performance.measure` entries when present.
 
 ## Historical benchmarking
+
+Run the historical checkpoints from a checkout of the harness used for those
+builds.
 
     node bench/history.mjs
     node bench/compare.mjs bench/results/era*.json

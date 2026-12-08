@@ -5,6 +5,8 @@ import * as maplibregl from "maplibre-gl";
 import type { ZipTable } from "@/lib/zip-table";
 import type { ZipData } from "../map/types";
 
+type MockLayer = { id: string; type?: string; source?: string; paint?: Record<string, unknown>; layout?: object };
+
 // Hoisted so vi.mock (which is hoisted to the top of the module) can access these.
 const mocks = vi.hoisted(() => {
   const mockResize = vi.fn();
@@ -13,11 +15,11 @@ const mocks = vi.hoisted(() => {
 
   class MockMap {
     static lastInstance: MockMap | null = null;
-    /** False models a basemap that never answers: no `load` until a test emits one. */
-    static autoLoad = true;
+    /** False models a basemap that has yet to return its style. */
+    static autoStyleLoad = true;
     handlers: Record<string, Array<(payload?: unknown) => void>> = {};
     sources = new Map<string, { setData: ReturnType<typeof vi.fn> }>();
-    layers = new Map<string, { id: string; source?: string; paint?: Record<string, unknown> }>();
+    layers = new Map<string, MockLayer>();
     setFeatureState = vi.fn();
     flyTo = vi.fn();
     jumpTo = vi.fn();
@@ -28,11 +30,15 @@ const mocks = vi.hoisted(() => {
 
     constructor(public options: { style?: unknown } = {}) {
       MockMap.lastInstance = this;
-      if (MockMap.autoLoad) setTimeout(() => this.emit("load"), 0);
     }
 
     setStyle(style: unknown, options?: unknown) {
       mockSetStyle(style, options);
+      this.sources.clear();
+      this.layers.clear();
+      if (MockMap.autoStyleLoad || typeof style === "object") {
+        setTimeout(() => this.emit("style.load"), 0);
+      }
     }
 
     on(event: string, cb: (payload?: unknown) => void) {
@@ -80,9 +86,12 @@ const mocks = vi.hoisted(() => {
     querySourceFeatures() {
       return [] as Array<{ id?: string }>;
     }
-    getZoom() {
-      return 5;
+    getZoom = vi.fn(() => 5);
+    getCanvas() {
+      return { style: {} };
     }
+    queryRenderedFeatures = vi.fn(() => [] as Array<{ properties: Record<string, unknown> }>);
+    isSourceLoaded = vi.fn(() => true);
     resize() {
       mockResize();
     }
@@ -102,14 +111,14 @@ const mocks = vi.hoisted(() => {
     getSource(id: string) {
       return this.sources.get(id);
     }
-    addLayer(layer: { id: string; source?: string; paint?: Record<string, unknown> }) {
+    addLayer = vi.fn((layer: MockLayer) => {
       this.layers.set(layer.id, layer);
-    }
+    });
     getLayer(id: string) {
       return this.layers.get(id);
     }
     getStyle() {
-      return { layers: [] };
+      return { layers: [...this.layers.values()] };
     }
     scrollZoom = { setZoomRate() {}, setWheelZoomRate() {} };
   }
@@ -118,12 +127,13 @@ const mocks = vi.hoisted(() => {
     setLngLat() {
       return this;
     }
-    setHTML() {
+    setDOMContent() {
       return this;
     }
     addTo() {
       return this;
     }
+    isOpen() { return true; }
     remove() {}
   }
 
@@ -162,7 +172,7 @@ vi.mock("maplibre-gl", () => {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
-  mocks.MockMap.autoLoad = true;
+  mocks.MockMap.autoStyleLoad = true;
   // Ensure container has size so map initializes
   Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, value: 800 });
   Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, value: 600 });
@@ -178,6 +188,89 @@ describe("MapLibreMap", () => {
     selectedMetric: "zhvi", onZipSelect: vi.fn(), store: null,
     isLoading: false, classSource: null, onMapMove: vi.fn(),
   };
+
+  it("installs ZIP layers at style load, adjusts only basemap labels, and reports the initial view once", () => {
+    vi.useRealTimers();
+    mocks.MockMap.autoStyleLoad = false;
+    performance.clearMarks("map:styleLoad");
+    performance.clearMarks("map:firstTiles");
+    const onMapMove = vi.fn();
+    const onZipTilesLoaded = vi.fn();
+    render(<MapLibreMap {...selectionProps} onMapMove={onMapMove} onZipTilesLoaded={onZipTilesLoaded} />);
+    const map = mocks.MockMap.lastInstance!;
+    expect(map.getSource("zips")).toBeUndefined();
+    map.emit("idle");
+    expect(performance.getEntriesByName("map:firstTiles")).toHaveLength(0);
+    map.layers.set("boundary_state", { id: "boundary_state" });
+    map.layers.set("watername_ocean", {
+      id: "watername_ocean", type: "symbol", layout: { "text-field": "ocean" },
+    });
+
+    act(() => { map.emit("style.load"); });
+    expect(map.getSource("zips")).toBeDefined();
+    expect(performance.getEntriesByName("map:styleLoad")).toHaveLength(1);
+    expect(map.addLayer).toHaveBeenCalledWith(expect.objectContaining({ id: "zips-fill" }), "boundary_state");
+    expect(map.paintWrites).toHaveBeenCalledTimes(3);
+    expect(map.paintWrites).toHaveBeenCalledWith("watername_ocean", "text-halo-width", 1);
+    expect(map.paintWrites.mock.invocationCallOrder[2]).toBeLessThan(map.addLayer.mock.invocationCallOrder[0]);
+    expect(onMapMove).toHaveBeenCalledOnce();
+    act(() => { map.emit("load"); });
+    expect(onMapMove).toHaveBeenCalledOnce();
+
+    map.emit("sourcedata", { sourceId: "carto", isSourceLoaded: true });
+    map.emit("sourcedata", { sourceId: "zips", isSourceLoaded: false });
+    expect(onZipTilesLoaded).not.toHaveBeenCalled();
+    map.emit("sourcedata", { sourceId: "zips", isSourceLoaded: true });
+    expect(onZipTilesLoaded).toHaveBeenCalledOnce();
+    expect(onMapMove).toHaveBeenCalledOnce();
+    map.emit("idle");
+    map.emit("idle");
+    expect(performance.getEntriesByName("map:firstTiles")).toHaveLength(1);
+  });
+
+  it("replays the map data when the plain fallback style replaces an installed style", async () => {
+    const onMapMove = vi.fn();
+    const zip = "00501";
+    const store = {
+      n: 1, zips: [zip], anchors: () => ({ lng: [0], lat: [0] }), valueAt: () => 3,
+      get: () => ({ zipCode: zip, zhvi: 100_000 }),
+    } as unknown as ZipTable;
+    render(<MapLibreMap {...selectionProps} onMapMove={onMapMove} store={store} selectedZip={zip} showLisa
+      classSource={{ epoch: 1, zips: [zip], breaks: [], classOf: () => 2 }}
+      metroHighlight={{ name: "Test metro", zips: [zip], bounds: null }} />);
+    const map = mocks.MockMap.lastInstance!;
+    map.getZoom.mockReturnValue(10);
+    await act(async () => { vi.runAllTimers(); });
+    await act(async () => { vi.runAllTimers(); });
+    const sources = [...map.sources.keys()];
+    const layers = [...map.layers.keys()];
+    const paintWrapper = map.setPaintProperty;
+    map.queryRenderedFeatures.mockReturnValue([{ properties: { ZCTA5CE20: zip } }]);
+    await act(async () => {
+      map.emit("mousemove", { point: {}, lngLat: {} });
+      vi.runAllTimers();
+    });
+    expect(map.setFeatureState).toHaveBeenCalledWith(expect.objectContaining({ id: zip }), { hovered: true });
+    map.setFeatureState.mockClear();
+    for (const event of ["click", "mousemove", "mouseout", "moveend"]) expect(map.handlers[event]).toHaveLength(1);
+
+    map.setStyle({ version: 8, sources: {}, layers: [] }, { diff: false });
+    expect(map.getSource("zips")).toBeUndefined();
+    await act(async () => { vi.runAllTimers(); });
+    await act(async () => { vi.runAllTimers(); });
+    expect([...map.sources.keys()]).toEqual(sources);
+    expect([...map.layers.keys()]).toEqual(layers);
+    for (const event of ["click", "mousemove", "mouseout", "moveend"]) expect(map.handlers[event]).toHaveLength(1);
+    expect(onMapMove).toHaveBeenCalledOnce();
+    expect(map.setPaintProperty).toBe(paintWrapper);
+    expect(map.setFeatureState).toHaveBeenCalledWith(expect.objectContaining({ source: "zips", id: zip }), { k: 2 });
+    for (const state of [{ highlighted: true }, { hovered: true }, { metro: true }, { k: 2 }]) {
+      expect(map.setFeatureState).toHaveBeenCalledWith(expect.objectContaining({ source: "zips-hl", id: zip }), state);
+    }
+    expect(map.getSource("zip-labels")?.setData).toHaveBeenCalled();
+    expect(map.getSource("zip-outliers")?.setData).toHaveBeenCalled();
+    expect(map.setLayoutProperty).toHaveBeenLastCalledWith("zip-outliers-dots", "visibility", "visible");
+  });
 
   it("applies a selection after the map loads, moves it, and clears it without flying", async () => {
     const { rerender } = render(<MapLibreMap {...selectionProps} selectedZip="00501" />);
@@ -275,7 +368,7 @@ describe("MapLibreMap", () => {
   });
 
   it("removes roads before the basemap loads, without waiting for ZIP data", () => {
-    mocks.MockMap.autoLoad = false;
+    mocks.MockMap.autoStyleLoad = false;
     renderMap();
     expect(mocks.MockMap.lastInstance?.options.style).toBeUndefined();
     const [url, options] = mocks.mockSetStyle.mock.calls[0] ?? [];
@@ -392,17 +485,19 @@ describe("MapLibreMap", () => {
     Object.keys((style as { sources: object }).sources).length === 0;
 
   it("draws without the basemap when its style fails to load", async () => {
-    mocks.MockMap.autoLoad = false;
+    mocks.MockMap.autoStyleLoad = false;
     renderMap();
     await act(async () => {
       mocks.MockMap.lastInstance?.emit("error", { error: { message: "Failed to fetch" } });
+      vi.runAllTimers();
     });
     expect(mocks.mockSetStyle).toHaveBeenCalledTimes(2);
     expect(isFallback(mocks.mockSetStyle.mock.calls[1][0])).toBe(true);
+    expect(mocks.MockMap.lastInstance?.getLayer("zips-fill")).toBeDefined();
   });
 
   it("draws without the basemap when its style never arrives", async () => {
-    mocks.MockMap.autoLoad = false;
+    mocks.MockMap.autoStyleLoad = false;
     renderMap();
     await act(async () => { vi.advanceTimersByTime(9_000); });
     expect(mocks.mockSetStyle.mock.calls.filter(([style]) => isFallback(style))).toHaveLength(0);
@@ -414,9 +509,9 @@ describe("MapLibreMap", () => {
   it("keeps the basemap when its style arrived but the first tiles are slow", async () => {
     // `load` also waits for the first ZIP tiles. A cold dev server or a slow connection
     // passes 10 s with a working basemap, and falling back then blanked the background.
-    mocks.MockMap.autoLoad = false;
+    mocks.MockMap.autoStyleLoad = false;
     renderMap();
-    await act(async () => { mocks.MockMap.lastInstance?.emit("styledata"); });
+    await act(async () => { mocks.MockMap.lastInstance?.emit("style.load"); });
     await act(async () => { vi.advanceTimersByTime(20_000); });
     expect(mocks.mockSetStyle.mock.calls.filter(([style]) => isFallback(style))).toHaveLength(0);
   });
