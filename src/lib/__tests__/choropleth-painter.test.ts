@@ -236,6 +236,32 @@ describe("ChoroplethPainter", () => {
     expect(map.colorOf(offscreen)).toBe(CHOROPLETH_COLORS[CLASSES - 1]);
   });
 
+  it("clears ZIPs missing from the new metric before the snapshot arrives", () => {
+    const first = encodePaint({ "10000": 300, "10001": 100, "10002": 200 });
+    const bytes = new Uint8Array(100_000);
+    bytes[10000] = 1;
+    const next = PaintTable.from(bytes.buffer, "median_sale_price", CLASSES, CHOROPLETH_COLORS.length);
+    const nextSource = () => new PaintTableSource(next, undefined, next.zips());
+    const map = fakeMap();
+    const painter = new ChoroplethPainter(map as never);
+
+    painter.schedule(new PaintTableSource(first.table, first.breaks, first.table.zips()));
+    drain();
+    expect(map.state.get("10000")?.k).toBe(CLASSES - 1);
+    const writesBefore = map.featureStateWrites;
+
+    painter.schedule(nextSource());
+    drain();
+    expect(map.state.get("10000")?.k).toBe(0);
+    expect(map.state.get("10001")?.k).toBe(-1);
+    expect(map.state.get("10002")?.k).toBe(-1);
+    expect(map.featureStateWrites).toBe(writesBefore + 3);
+
+    painter.schedule(nextSource());
+    drain();
+    expect(map.featureStateWrites).toBe(writesBefore + 3);
+  });
+
   it("an aborted metric change never leaves half the old classing applied", () => {
     // Sized off CHUNK so the test keeps exercising the abort path if the frame
     // budget is retuned. Below CHUNK the first frame finishes and there is no

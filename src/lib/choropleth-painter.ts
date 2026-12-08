@@ -67,6 +67,7 @@ export function outlierColorExpression(): unknown[] {
 export class ChoroplethPainter {
   private epochApplied = -1;
   private cursor = 0;
+  private staleZips: string[] = [];
   private frame: number | null = null;
   private src: ClassSource | null = null;
   private writes = 0;
@@ -86,7 +87,7 @@ export class ChoroplethPainter {
     this.afterRender = null;
     this.onPainted = onPainted;
     // Already fully applied, and nothing has changed.
-    if (this.src === src && src.epoch === this.epochApplied && this.cursor >= src.zips.length) {
+    if (this.src === src && src.epoch === this.epochApplied && this.cursor >= src.zips.length + this.staleZips.length) {
       this.awaitRender(src);
       return;
     }
@@ -96,7 +97,15 @@ export class ChoroplethPainter {
       this.cursor = 0;
       this.writes = 0;
       this.skipped = 0;
+      this.staleZips = [];
       mark("map:applyChoropleth:start");
+      // Before the snapshot arrives, a paint table lists only ZIPs with data for its metric.
+      if (this.lastWritten.size > 0) {
+        const currentZips = new Set(src.zips);
+        for (const [zip, k] of this.lastWritten) {
+          if (k !== -1 && !currentZips.has(zip)) this.staleZips.push(zip);
+        }
+      }
     }
     if (this.frame === null) this.frame = requestAnimationFrame(() => this.pump());
   }
@@ -107,6 +116,7 @@ export class ChoroplethPainter {
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
     this.src = null;
+    this.staleZips = [];
     this.lastWritten.clear();
   }
 
@@ -134,10 +144,12 @@ export class ChoroplethPainter {
     }
 
     const zips = src.zips;
-    const end = Math.min(this.cursor + CHUNK, zips.length);
+    const total = zips.length + this.staleZips.length;
+    const end = Math.min(this.cursor + CHUNK, total);
     for (let i = this.cursor; i < end; i++) {
-      const zip = zips[i];
-      const k = src.classOf(zip);
+      const current = i < zips.length;
+      const zip = current ? zips[i] : this.staleZips[i - zips.length];
+      const k = current ? src.classOf(zip) : -1;
       if (this.lastWritten.get(zip) === k) {
         this.skipped++;
         continue;
@@ -148,7 +160,7 @@ export class ChoroplethPainter {
     }
     this.cursor = end;
 
-    if (this.cursor < zips.length) {
+    if (this.cursor < total) {
       this.frame = requestAnimationFrame(() => this.pump());
       return;
     }

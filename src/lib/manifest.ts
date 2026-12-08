@@ -2,6 +2,7 @@
 // manifest and paint fetches before the bundle parses.
 
 import { dataUrl } from "./data-url";
+import { ZIP_SPACE } from "./snapshot";
 
 export interface PaintAsset {
   file: string;
@@ -59,11 +60,19 @@ interface BootPayload {
   metric: string;
 }
 
+const paintPromises = new Map<string, Promise<ArrayBuffer>>();
+
 /** The boot fetch, if it succeeded. Safe to read repeatedly: `PaintTable.from` does not consume the buffer. */
 export function boot(): Promise<BootPayload | null> {
   const w = window as unknown as Record<string, unknown>;
   const p = w.__domapusBoot as Promise<BootPayload | null> | undefined;
-  return p ?? Promise.resolve(null);
+  return p?.then((payload) => {
+    if (payload?.paint.byteLength === ZIP_SPACE) {
+      const file = payload.manifest.assets?.paint?.[payload.metric]?.file;
+      if (file && !paintPromises.has(file)) paintPromises.set(file, Promise.resolve(payload.paint));
+    }
+    return payload;
+  }) ?? Promise.resolve(null);
 }
 
 /** The prefetched snapshot, handed over exactly once. The buffer is transferred to the
@@ -91,12 +100,30 @@ export function fetchManifest(fresh = false): Promise<Manifest> {
   });
 }
 
-/** Fetch one metric's paint table. Used on a metric change, not at boot. */
+/** Share requests and buffers by immutable paint filename. */
 export function fetchPaint(manifest: Manifest, metric: string): Promise<ArrayBuffer> {
   const asset = manifest.assets?.paint?.[metric];
   if (!asset) throw new Error(`manifest declares no paint table for ${metric}`);
-  return fetch(dataUrl(asset.file), { signal: AbortSignal.timeout(30_000) }).then((r) => {
-    if (!r.ok) throw new Error(`${asset.file} returned ${r.status}`);
-    return r.arrayBuffer();
-  });
+  const { file } = asset;
+  let promise = paintPromises.get(file);
+  if (!promise) {
+    promise = fetch(dataUrl(file), { signal: AbortSignal.timeout(30_000) }).then(async (r) => {
+      if (!r.ok) throw new Error(`${file} returned ${r.status}`);
+      const buffer = await r.arrayBuffer();
+      // Leave invalid bodies to PaintTable.from so the dashboard can retry the file.
+      if (buffer.byteLength !== ZIP_SPACE) paintPromises.delete(file);
+      return buffer;
+    }).catch((err: unknown) => {
+      paintPromises.delete(file);
+      throw err;
+    });
+    paintPromises.set(file, promise);
+  }
+  return promise;
+}
+
+export function prefetchPaints(manifest: Manifest): void {
+  for (const metric of Object.keys(manifest.assets.paint)) {
+    void fetchPaint(manifest, metric).catch(() => {});
+  }
 }

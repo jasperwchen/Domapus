@@ -19,6 +19,7 @@ vi.mock("@/lib/manifest", () => ({
   boot: m.boot,
   fetchManifest: m.fetchManifest,
   fetchPaint: m.fetchPaint,
+  prefetchPaints: vi.fn(),
   takeSnapshotPrefetch: () => Promise.resolve(null),
   outlierCount: () => null,
 }));

@@ -90,3 +90,23 @@ r/dataisbeautiful. One Show HN post, led by the first-paint story, once a write-
 is published somewhere linkable. These go out from your accounts.
 
 ---
+
+## 3. Just needs doing
+
+### 3a. Map load order and honest load metrics (medium)
+
+Items A and G of `docs/perf-plan-2026-12.md`: add the ZIP source at style load, replace the
+painter's `isStyleLoaded` gate with a "ZIP tiles in view rendered" signal, keep the snapshot
+off the line until colour is up, preload the map chunk, and reuse the tileset's first 16 KB.
+Fix the bench's painted check and data-byte threshold first. Measured target on slow 4G: full
+colour 19.2 s to about 13 s.
+
+### 3b. Split the snapshot into browser packs (large)
+
+Item C of the plan: core, per-metric and detail packs stamped with the release ID; drop the
+three unused forecast columns from what the browser downloads.
+
+### 3c. Probe before installing packages in the data run (small)
+
+Item F of the plan: run the upstream check before `pip install` and the heavy imports, with
+one shared implementation. Nightly no-change runs go from about 34 s to about 8 s.

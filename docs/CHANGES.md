@@ -4235,3 +4235,31 @@ subtitle is fixed at "Housing Market Analysis" everywhere, so `TopBarShell` no l
 `subtitle`. On phones the ZIP panel is layered above the metric and search controls instead of
 stopping above them, and starting a comparison with no second ZIP drops it to peek height so
 the map can be tapped to pick one.
+
+## 2026-12-07: performance plan, and its four no-risk items
+
+`docs/perf-plan-2026-12.md` measures cold load, metric switches and the data run on an M4
+with real Chrome, and ranks the fixes. The headline: on slow 4G the map is fully coloured at
+19.2 s and hover works at 25.2 s, because ZIP tiles wait behind the basemap and the 2.65 MB
+snapshot shares the line. That reordering is open work (TODOS 3a); the plan has the
+evidence, the rejected options (coarser tiles drop 139 to 499 ZIPs from the national view)
+and the ChatGPT cross-check.
+
+Done now, because each was known-correct and needed no measurement to choose:
+
+- **Stale colours after an early metric switch.** Before the snapshot lands, a paint-table
+  source lists only ZIPs with data for the new metric, so the painter never rewrote ZIPs that
+  had data under the old one. Switching zhvi to median sale price left 3,713 ZIPs in the old
+  colour, months of supply 4,589, until the snapshot arrived (25 s on slow 4G). The painter
+  now writes no-data (`k = -1`) for every ZIP it last coloured that the new source does not
+  list, inside the same frame budget. Tested in `choropleth-painter.test.ts`.
+- **Colour tables are kept in memory by their content-hashed filename**, seeded with the boot
+  table, and all of them start downloading when either metric menu opens. Most of a switch
+  was this download (74 of 133 ms on 5 Mbit/s, 284 of 376 ms on slow 4G). Not prefetched at
+  load: about 190 KB would cost visitors who never switch about a second of slow-4G
+  bandwidth. A failed or short download is dropped from the cache so the existing
+  stale-manifest retry still refetches.
+- **History starts on ZIP selection.** The detail panel calls `loadHistory` itself, so the
+  index downloads alongside the lazy chart code instead of after it.
+- **The data run caches pip downloads** (`cache: pip`, as CI already did). Install was 23 s
+  of the 148 s release run and most of every 30 to 38 s nightly no-change run.

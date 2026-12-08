@@ -15,9 +15,10 @@ import { formatRedfinWindow } from "@/lib/data-dates";
 import { useMetroPageUrl } from "@/lib/landing-pages";
 import { yoyNoise, noiseNote } from "@/lib/change-noise";
 import { isEmbed } from "@/lib/embed";
+import { loadHistory } from "@/lib/history";
 
 const ZipComparison = lazy(() => import("./ZipComparison").then(m => ({ default: m.ZipComparison })));
-// Lazy so the history chart and its fetch stay off the first-paint path entirely.
+// Keep the chart code off the first-paint path.
 const Sparkline = lazy(() => import("./Sparkline").then(m => ({ default: m.Sparkline })));
 
 interface SidebarProps {
@@ -309,7 +310,12 @@ function Header({
 }
 
 function Details({ zipData, selectedMetric }: { zipData: ZipData; selectedMetric: string }) {
+  const { zipCode } = zipData;
   const hero = METRIC_DEFINITIONS[selectedMetric];
+
+  useEffect(() => {
+    void loadHistory(zipCode);
+  }, [zipCode]);
 
   return (
     <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
@@ -317,7 +323,7 @@ function Details({ zipData, selectedMetric }: { zipData: ZipData; selectedMetric
 
       <Section title="History">
         <Suspense fallback={<div className="h-[190px] animate-pulse rounded-md bg-muted/40" aria-hidden />}>
-          <Sparkline zipCode={zipData.zipCode} />
+          <Sparkline zipCode={zipCode} />
         </Suspense>
       </Section>
 

@@ -168,6 +168,7 @@ interface TopBarProps {
   dates?: DataDates;
   selectedMetric: MetricType;
   onMetricChange: (metric: MetricType) => void;
+  onMetricMenuOpen?: () => void;
   onSearch: (zipCode: string, trigger: number) => void;
   metros?: readonly string[];
   onMetroSearch?: (metro: string | null) => void;
@@ -178,6 +179,7 @@ interface TopBarProps {
 export function TopBar({
   selectedMetric,
   onMetricChange,
+  onMetricMenuOpen,
   onSearch,
   metros,
   onMetroSearch,
@@ -221,7 +223,7 @@ export function TopBar({
     <>
       <TopBarShell
         center={!isMobile ? (
-          <MetricSelector selectedMetric={selectedMetric} onMetricChange={onMetricChange} />
+          <MetricSelector selectedMetric={selectedMetric} onMetricChange={onMetricChange} onOpen={onMetricMenuOpen} />
         ) : undefined}
         actions={
           <>
@@ -264,7 +266,7 @@ export function TopBar({
           style={{ bottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
         >
           <div className="space-y-2.5">
-            <MetricSelector selectedMetric={selectedMetric} onMetricChange={onMetricChange} />
+            <MetricSelector selectedMetric={selectedMetric} onMetricChange={onMetricChange} onOpen={onMetricMenuOpen} />
             <SearchBox onSearch={onSearch} metros={metros} onMetroSearch={onMetroSearch} dropUp />
           </div>
         </div>

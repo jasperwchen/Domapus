@@ -11,7 +11,7 @@ import {
   type ClassSource,
 } from "@/lib/class-source";
 import { CHOROPLETH_COLORS } from "@/lib/choropleth";
-import { boot, takeSnapshotPrefetch, fetchManifest, fetchPaint, outlierCount, type Manifest } from "@/lib/manifest";
+import { boot, takeSnapshotPrefetch, fetchManifest, fetchPaint, prefetchPaints, outlierCount, type Manifest } from "@/lib/manifest";
 import { PaintTable } from "@/lib/paint-table";
 import { ZipTable } from "@/lib/zip-table";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -323,6 +323,10 @@ export function HousingDashboard() {
     setUrlState({ metric, zip: selectedZip?.zipCode });
   }, [selectedZip, selectedMetric, setUrlState]);
 
+  const handleMetricMenuOpen = useCallback(() => {
+    if (manifestRef.current) prefetchPaints(manifestRef.current);
+  }, []);
+
   const handleAutoScaleChange = useCallback((enabled: boolean) => {
     setAutoScale(enabled);
     track("auto_scale_toggle", { enabled });
@@ -470,6 +474,7 @@ export function HousingDashboard() {
           zhvi_period_end: manifest?.zhvi.period_end ?? null }}
         selectedMetric={selectedMetric}
         onMetricChange={handleMetricChange}
+        onMetricMenuOpen={handleMetricMenuOpen}
         onSearch={handleSearch}
         metros={metroIndex?.names}
         onMetroSearch={handleMetroSearch}
