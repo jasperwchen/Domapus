@@ -8,8 +8,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 
-class PipelineError(RuntimeError):
-    """Raised on any condition that should fail the workflow loudly."""
+from .errors import PipelineError as PipelineError
 
 
 def assert_monthly_axis(periods: list[str], name: str) -> None:

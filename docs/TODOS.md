@@ -103,8 +103,3 @@ the shared ZIP links, and export in a browser.
 
 Item C of the plan: core, per-metric and detail packs stamped with the release ID; drop the
 three unused forecast columns from what the browser downloads.
-
-### 3c. Probe before installing packages in the data run (small)
-
-Item F of the plan: run the upstream check before `pip install` and the heavy imports, with
-one shared implementation. Nightly no-change runs go from about 34 s to about 8 s.

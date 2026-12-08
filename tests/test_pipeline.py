@@ -7,12 +7,14 @@ DIVIDE_BY_100 decision rather than asserting it.
 """
 
 import json
+import subprocess
+import sys
 from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
-from pipeline import changes, dim, redfin, serialize, sources, zhvi
+from pipeline import changes, dim, probe, redfin, serialize, sources, zhvi
 from pipeline.contracts import (
     PipelineError,
     RANGES,
@@ -450,6 +452,48 @@ def test_multipart_etag_is_not_used_for_integrity():
 def test_download_host_allowlist():
     with pytest.raises(PipelineError, match="not allowlisted"):
         sources._check_host("https://evil.example.com/all_zips.csv", "Redfin")
+
+
+def test_probe_import_does_not_load_pipeline_dependencies():
+    subprocess.run(
+        [sys.executable, "-c", """
+import sys
+import pipeline.probe
+
+loaded = {name.split('.', 1)[0] for name in sys.modules}
+heavy = loaded & {'pyarrow', 'pandas', 'numpy', 'scipy'}
+assert not heavy, f'Probe must not import {sorted(heavy)}'
+"""],
+        cwd=ROOT, check=True,
+    )
+
+
+@pytest.mark.parametrize(("matches", "force", "unchanged"), [
+    (True, False, True),
+    (False, False, False),
+    (True, True, False),
+])
+def test_probe_decision_and_receipt(tmp_path, monkeypatch, matches, force, unchanged):
+    probes = {"redfin": {"etag": "redfin"}, "zhvi": {"etag": "zhvi"}}
+    monkeypatch.setattr(sources, "probe", lambda url, label: probes[label])
+    fingerprints = {label: sources.fingerprint(info) for label, info in probes.items()}
+    previous = fingerprints if matches else {**fingerprints, "redfin": "older"}
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"fingerprints": previous}), encoding="utf-8")
+
+    assert probe.check(manifest, force=force) == (probes, fingerprints, unchanged)
+
+    build = tmp_path / "build"
+    monkeypatch.setattr(probe, "BUILD", build)
+    monkeypatch.setattr(probe, "LIVE_MANIFEST", manifest)
+    monkeypatch.setenv("FORCE_REBUILD", "true" if force else "false")
+    assert probe.main() == 0
+    report = json.loads((build / "s0_probe_report.json").read_text(encoding="utf-8"))
+    assert report.pop("at")
+    assert report == {
+        "stage": "s0_probe", "status": "ok", "probes": probes, "fingerprints": fingerprints,
+        **({"unchanged": True} if unchanged else {}),
+    }
 
 
 def test_the_probed_header_parses_to_the_same_names_pyarrow_reads():

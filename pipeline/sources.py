@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from .contracts import PipelineError
+from .errors import PipelineError
 
 log = logging.getLogger(__name__)
 

@@ -20,14 +20,14 @@ from pathlib import Path
 
 from .contracts import PipelineError
 from . import (
-    changes, classify, dim, forecast, gate, geom, history, noise, panel, paint, redfin,
+    changes, classify, dim, forecast, gate, geom, history, noise, panel, paint, probe, redfin,
     serialize, sources, spatial, units, zhvi,
 )
 
-ROOT = Path(__file__).resolve().parent.parent
-BUILD = ROOT / "build"
+ROOT = probe.ROOT
+BUILD = probe.BUILD
 LIVE_SNAPSHOT = ROOT / "public" / "data" / "zip-data.json"
-LIVE_MANIFEST = ROOT / "public" / "data" / "manifest.json"
+LIVE_MANIFEST = probe.LIVE_MANIFEST
 ZCTA_META = ROOT / "public" / "data" / "zcta-meta.csv"
 ZCTA_GEOM = ROOT / "public" / "data" / "zcta-geom.csv"
 GATE_BASELINE = ROOT / "tests" / "baselines" / "diff_gate.json"
@@ -36,15 +36,7 @@ log = logging.getLogger("pipeline")
 
 
 def _report(stage: str, status: str, **fields) -> None:
-    """Each stage's receipt. The next stage refuses to start without status ok."""
-    BUILD.mkdir(parents=True, exist_ok=True)
-    path = BUILD / f"{stage}_report.json"
-    path.write_text(
-        json.dumps({"stage": stage, "status": status,
-                    "at": datetime.now(timezone.utc).isoformat(), **fields},
-                   indent=2, default=str),
-        encoding="utf-8",
-    )
+    probe.write_report(BUILD, stage, status, **fields)
 
 
 def _require(stage: str) -> dict:
@@ -55,21 +47,6 @@ def _require(stage: str) -> dict:
     if r.get("status") != "ok":
         raise PipelineError(f"stage {stage!r} did not succeed: {r.get('status')!r}")
     return r
-
-
-def _live_manifest() -> dict:
-    """The published manifest, or {} if there is none we can read."""
-    if not LIVE_MANIFEST.exists():
-        return {}
-    try:
-        return json.loads(LIVE_MANIFEST.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        log.warning("Could not read the live manifest %s: %s", LIVE_MANIFEST, e)
-        return {}
-
-
-def _live_fingerprints() -> dict:
-    return _live_manifest().get("fingerprints", {})
 
 
 def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
@@ -87,14 +64,10 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
     probes: dict[str, dict] = {}
     fingerprints: dict[str, str] = {}
     if not skip_probe:
-        for label, url in (("redfin", sources.REDFIN_URL), ("zhvi", sources.ZHVI_URL)):
-            probes[label] = sources.probe(url, label)
-            fingerprints[label] = sources.fingerprint(probes[label])
-
-        previous = _live_fingerprints()
-        if (previous and previous == fingerprints and not force
-                and redfin_csv is None and zhvi_csv is None):
-            log.info("Upstream unchanged (fingerprint %s) — nothing to do", fingerprints)
+        probes, fingerprints, unchanged = probe.check(
+            LIVE_MANIFEST, force=force or redfin_csv is not None or zhvi_csv is not None,
+        )
+        if unchanged:
             _report("s0_probe", "ok", probes=probes, fingerprints=fingerprints,
                     unchanged=True)
             return 0
@@ -188,7 +161,7 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
     # --- S4 GATE ------------------------------------------------------------
     # Gate before generating publishable artifacts; earlier stages write working files only.
     _require("s3_assemble")
-    live_manifest = _live_manifest()
+    live_manifest = probe.read_manifest(LIVE_MANIFEST)
     live_coverage = live_manifest.get("coverage")
     # File on disk but empty decode = corrupt/stale format; fail closed (see gate.live_expected).
     gate_report = gate.gate(
