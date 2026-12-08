@@ -38,7 +38,7 @@ jobs:
       - name: Test
         run: npm test -- --run
       - name: Verify release staging and landing pages
-        run: node --test scripts/stage-public.test.mjs scripts/build-pages.test.mjs
+        run: node --test scripts/stage-public.test.mjs scripts/build-pages.test.mjs scripts/snapshot-packs.test.mjs
 
       - name: Copyright year is current
         # Backstop for the Jan-1 cron in license_year.yml. If that job fails or

@@ -16,11 +16,11 @@ export function buildMetroIndex(store: ZipTable): MetroIndex {
     let zips = zipsOf.get(metro);
     if (!zips) zipsOf.set(metro, (zips = []));
     zips.push(store.zips[row]);
-    sold.set(metro, (sold.get(metro) ?? 0) + (store.valueAt("hs", row) ?? 0));
+    if (!store.header.metro_order) sold.set(metro, (sold.get(metro) ?? 0) + (store.valueAt("hs", row) ?? 0));
   }
   // Homes sold, not ZIP count: Pennsylvania cuts its metros into small ZIPs, and a count
   // ranked Pittsburgh above Chicago and Los Angeles.
-  const names = [...zipsOf.keys()].sort(
+  const names = store.header.metro_order?.filter(name => zipsOf.has(name)) ?? [...zipsOf.keys()].sort(
     (a, b) => (sold.get(b) ?? 0) - (sold.get(a) ?? 0) || a.localeCompare(b),
   );
   return { names, zipsOf };

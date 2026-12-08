@@ -1,5 +1,6 @@
-import { cp, copyFile, mkdir, readFile, readdir } from 'node:fs/promises';
+import { cp, copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { cutSnapshotPacks } from '../src/lib/snapshot-packs.ts';
 
 const excluded = new Set(['archive', 'zcta-meta.csv', 'zcta-geom.csv', 'orphans.json',
   'us_zip_codes.pmtiles.metadata.json', 'temp-geo', 'history', 'releases']);
@@ -26,6 +27,9 @@ export async function stagePublic(outDir, externalData = false) {
     }
     await mkdir(root, { recursive: true });
     await cp('public/data/zip-data.json', path.join(root, 'zip-data.json'));
+    await Promise.all(Object.entries(cutSnapshotPacks(snapshot)).map(([name, pack]) =>
+      writeFile(path.join(root, `pack-${name}.json`), JSON.stringify(pack)),
+    ));
   }
   try {
     const files = await readdir('public/data/history');
