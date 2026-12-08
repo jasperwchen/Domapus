@@ -2,8 +2,9 @@
 // on demand, so consumers keep their types without 33k objects at load.
 
 import type { ZipData } from "@/components/dashboard/map/types";
-import { NULL_SENTINEL, ZIP_SPACE, type SnapshotHeader } from "./snapshot";
-import { mark, measure } from "./perf";
+import { NULL_SENTINEL, ZIP_SPACE, type SnapshotHeader, type SnapshotPackHeader } from "./snapshot.ts";
+import { PACK_COLUMNS } from "./snapshot-packs.ts";
+import { mark, measure } from "./perf.ts";
 
 /** Widest plausible ZCTA bounding box, in degrees. See `ZipTable.checkBounds`. */
 export const MAX_BBOX_SPAN_DEG = 10;
@@ -71,7 +72,7 @@ export class ZipTable {
   } | null;
   private anchorCache: { lng: Float64Array; lat: Float64Array } | null = null;
 
-  private constructor(header: SnapshotHeader, cols: Map<string, Int32Array>) {
+  private constructor(header: SnapshotHeader, cols: Map<string, Int32Array>, core?: ZipTable) {
     this.header = header;
     this.n = header.z.length;
     this.zips = header.z;
@@ -80,29 +81,58 @@ export class ZipTable {
     for (const [k, v] of Object.entries(header.dicts)) this.dicts.set(k, v);
     for (const [k, v] of Object.entries(header.scales)) this.scales.set(k, v);
 
-    this.rowByZip = new Int32Array(ZIP_SPACE).fill(-1);
-    for (let i = 0; i < this.n; i++) this.rowByZip[+header.z[i]] = i;
-
-    this.bbox = this.checkBounds();
+    this.rowByZip = core?.rowByZip ?? new Int32Array(ZIP_SPACE).fill(-1);
+    if (!core) for (let i = 0; i < this.n; i++) this.rowByZip[+header.z[i]] = i;
+    this.bbox = core ? core.bbox : this.checkBounds();
   }
 
   static from(header: SnapshotHeader, buffers: Record<string, ArrayBuffer>): ZipTable {
     mark("store:construct:start");
     const cols = new Map<string, Int32Array>();
-    for (const name of header.f) {
-      const buf = buffers[name];
-      if (!buf) throw new Error(`snapshot: no buffer for column ${name}`);
-      const col = new Int32Array(buf);
-      if (col.length !== header.z.length) {
-        throw new Error(
-          `snapshot: column ${name} has ${col.length} values for ${header.z.length} ZIPs`,
-        );
-      }
-      cols.set(name, col);
-    }
+    ZipTable.addColumns(cols, header.f, buffers, header.z.length);
     const t = new ZipTable(header, cols);
     measure("store:construct", "store:construct:start", { zips: t.n, columns: header.f.length });
     return t;
+  }
+
+  merge(header: SnapshotPackHeader, buffers: Record<string, ArrayBuffer>): ZipTable {
+    if (header.release_id !== this.header.release_id) throw new Error("Snapshot pack release does not match core");
+    if (header.n !== this.n || header.version !== this.header.version || header.null_sentinel !== this.sentinel) {
+      throw new Error("Snapshot pack layout does not match core");
+    }
+    const cols = new Map(this.cols);
+    const added = header.f.filter(name => !this.hasColumn(name));
+    ZipTable.addColumns(cols, added, buffers, this.n);
+    const dicts = { ...this.header.dicts };
+    const scales = { ...this.header.scales };
+    for (const name of added) {
+      if (header.dicts[name]) dicts[name] = header.dicts[name];
+      if (header.scales[name] != null) scales[name] = header.scales[name];
+    }
+    return new ZipTable({ ...this.header, f: [...cols.keys()], dicts, scales }, cols, this);
+  }
+
+  private static addColumns(
+    cols: Map<string, Int32Array>, names: string[], buffers: Record<string, ArrayBuffer>, n: number,
+  ): void {
+    for (const name of names) {
+      const buf = buffers[name];
+      if (!buf) throw new Error(`snapshot: no buffer for column ${name}`);
+      const col = new Int32Array(buf);
+      if (col.length !== n) {
+        throw new Error(`snapshot: column ${name} has ${col.length} values for ${n} ZIPs`);
+      }
+      cols.set(name, col);
+    }
+  }
+
+  hasColumn(name: string): boolean {
+    return this.cols.has(name);
+  }
+
+  hasMetricPack(metric: string): boolean {
+    const columns = PACK_COLUMNS[metric];
+    return Array.isArray(columns) && columns.every(name => this.hasColumn(name));
   }
 
   /** O(1): the ZIP number is the index (faster than a Map or binary search, measured). */

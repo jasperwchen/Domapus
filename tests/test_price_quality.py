@@ -118,6 +118,8 @@ def test_reported_october_failure_is_safe_through_history_and_changes(tmp_path, 
     feed, panel = tmp_path / "feed.csv", tmp_path / "panel.parquet"
     zips = write_feed(feed)
     monkeypatch.setattr(redfin, "BLOCK_SIZE", 1 << 20)
+    # The fixture has fixed October dates; freshness is tested in test_pipeline.py.
+    monkeypatch.setattr(serialize, "MAX_PERIOD_AGE_DAYS", 10_000)
     report, rows = redfin.ingest(feed, panel)
     quality = report["price_quality"]
     assert quality["invalid_cells"] == 8

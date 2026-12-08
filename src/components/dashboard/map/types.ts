@@ -69,13 +69,6 @@ export interface ZipData {
    *  count, not of the painted metric. This is what the paint byte's high nibble
    *  carries, which is why it is metric-invariant. */
   rel: number | null;
-  /** 12-month-ahead ZHVI forecast, in dollars. */
-  f_h12: number | null;
-  /** One-step residual sd. The client reconstructs any confidence band as
-   *  `exp(log(f_h12) + q[h][p] * f_sigma)` — two multiplies and an exp. */
-  f_sigma: number | null;
-  /** 3 full AR(1) fit · 2 short history · 0 no forecast. Tier 1 is never assigned. */
-  f_tier: number | null;
   /** Local Moran's I class: 0 ns · 1 HH · 2 LL · 3 LH · 4 HL. Computed only over
    *  the rankable set — ungated it is a low-sample detector, not a statistic. */
   lisa: number | null;

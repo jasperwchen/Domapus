@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { readFileSync } from "fs";
 import path from "path";
+import { cutSnapshotPacks } from "./src/lib/snapshot-packs.ts";
 import { stagePublic } from "./scripts/stage-public.mjs";
 import { writePages, metroPageSlugs } from "./scripts/build-pages.mjs";
 
@@ -41,10 +42,6 @@ export default defineConfig(({ mode, command }) => {
 
   process.env.VITE_PAINT_MAP = paintMap();
   process.env.VITE_METRO_PAGES = metroPages();
-  try {
-    const mf = JSON.parse(readFileSync("public/data/manifest.json", "utf8"));
-    process.env.VITE_SNAPSHOT_FILE = mf.assets?.snapshot ?? "zip-data.json";
-  } catch { process.env.VITE_SNAPSHOT_FILE = "zip-data.json"; }
 
   return {
     base,
@@ -63,6 +60,19 @@ export default defineConfig(({ mode, command }) => {
       },
     },
     plugins: [react(), {
+      name: "preload-map-route",
+      transformIndexHtml(_html, { bundle }) {
+        return Object.values(bundle ?? {}).flatMap((chunk) => {
+          if (chunk.type !== "chunk" ||
+              (chunk.name !== "maplibre" && !chunk.facadeModuleId?.endsWith("/src/pages/Index.tsx"))) return [];
+          return [{
+            tag: "link",
+            attrs: { rel: "modulepreload", crossorigin: true, href: resolvedBase + chunk.fileName, "data-map-preload": true },
+            injectTo: "head" as const,
+          }];
+        });
+      },
+    }, {
       name: "stage-public",
       async writeBundle(options) {
         await stagePublic(options.dir ?? "dist", /^https?:/.test(process.env.VITE_DATA_BASE ?? ""));
@@ -70,12 +80,33 @@ export default defineConfig(({ mode, command }) => {
       },
       configResolved(config) { resolvedBase = config.base; },
       configureServer(server) {
-        server.middlewares.use((req, _res, next) => {
+        let cached: { release: string; packs: Map<string, string> } | undefined;
+        server.middlewares.use((req, res, next) => {
           const match = req.url?.match(/^\/data\/releases\/([a-f0-9]{64})\/(.*)$/);
-          if (match) {
-            const mf = JSON.parse(readFileSync("public/data/manifest.json", "utf8"));
-            if (match[1] === mf.release_id) req.url = `/data/${match[2]}`;
+          if (!match) return next();
+          const [, release, file] = match;
+          const mf = JSON.parse(readFileSync("public/data/manifest.json", "utf8"));
+          if (release !== mf.release_id) return next();
+          if (file.startsWith("pack-")) {
+            try {
+              if (cached?.release !== release) {
+                const snapshot = JSON.parse(readFileSync("public/data/zip-data.json", "utf8"));
+                if (snapshot.release_id !== release) throw new Error("Snapshot and manifest must belong to one release");
+                const packs = new Map(Object.entries(cutSnapshotPacks(snapshot)).map(
+                  ([name, pack]) => [`pack-${name}.json`, JSON.stringify(pack)],
+                ));
+                cached = { release, packs };
+              }
+              const body = cached.packs.get(file);
+              if (body === undefined) return next();
+              res.setHeader("Content-Type", "application/json");
+              res.end(body);
+            } catch (error) {
+              next(error);
+            }
+            return;
           }
+          req.url = `/data/${file}`;
           next();
         });
       },

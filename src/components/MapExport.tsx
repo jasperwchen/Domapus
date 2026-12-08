@@ -1,5 +1,5 @@
 import { useState, useEffect, lazy, Suspense } from "react";
-import { Download, Loader2 } from "lucide-react";
+import { Download, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ZipTable } from "@/lib/zip-table";
 import type { ClassingSpec } from "@/lib/class-source";
@@ -10,6 +10,7 @@ const ExportSidebar = lazy(() => import("./dashboard/export/ExportSidebar").then
 
 interface MapExportProps {
   store: ZipTable | null;
+  onOpen: () => void;
   selectedMetric: string;
   /** The class boundaries the map is painting, from the manifest. Passed
    *  through so the exported map is coloured by the same authority as the live
@@ -20,7 +21,7 @@ interface MapExportProps {
   onExportModeChange: (isExportMode: boolean) => void;
 }
 
-export function MapExport({ store, selectedMetric, breaks, classing = null, onExportModeChange }: MapExportProps) {
+export function MapExport({ store, onOpen, selectedMetric, breaks, classing = null, onExportModeChange }: MapExportProps) {
   const [isExportMode, setIsExportMode] = useState(false);
   const isMobile = useIsMobile();
   const { visible } = useMapPresence();
@@ -40,34 +41,37 @@ export function MapExport({ store, selectedMetric, breaks, classing = null, onEx
   };
 
   const handleExportClick = () => {
+    onOpen();
     setIsExportMode(true);
   };
 
+  const loading = (
+    <div className="absolute right-0 top-0 z-30 h-full w-80 bg-dashboard-panel border-l border-dashboard-border flex items-center justify-center">
+      <Button variant="ghost" size="icon" className="absolute right-2 top-2" onClick={handleClose} aria-label="Close export">
+        <X className="h-5 w-5" />
+      </Button>
+      <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" role="status" aria-label="Loading export" />
+    </div>
+  );
+
   return (
     <>
-      <Button variant="outline" size="sm" onClick={handleExportClick} disabled={!store}
-        aria-label="Export map" title={!store ? "ZIP details must load before export" : "Export map"}>
+      <Button variant="outline" size="sm" onClick={handleExportClick} aria-label="Export map" title="Export map">
         <Download className="h-4 w-4" />
         {!isMobile && <span>Export</span>}
       </Button>
-      {isExportMode && (
-      <Suspense fallback={
-        <div className="absolute right-0 top-0 h-full w-80 bg-dashboard-panel border-l border-dashboard-border flex items-center justify-center">
-          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-        </div>
-      }>
-        <ExportSidebar
-          // toRecord() is memoised and only runs here, on an explicit user
-          // action — the ~173 ms object build no longer happens on page load.
-          allZipData={store ? store.toRecord() : {}}
-          zhviPeriod={store?.header.zhvi_month ?? null}
-          selectedMetric={selectedMetric}
-          breaks={breaks}
-          classing={classing}
-          onClose={handleClose}
-        />
-      </Suspense>
-      )}
+      {visible && isExportMode && (store ? (
+        <Suspense fallback={loading}>
+          <ExportSidebar
+            allZipData={store.toRecord()}
+            zhviPeriod={store.header.zhvi_month ?? null}
+            selectedMetric={selectedMetric}
+            breaks={breaks}
+            classing={classing}
+            onClose={handleClose}
+          />
+        </Suspense>
+      ) : loading)}
     </>
   );
 }

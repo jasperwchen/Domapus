@@ -68,36 +68,36 @@
       var file = paint[metric];
       var ok = function (r) { if (!r.ok) throw new Error(r.status); return r; };
 
-      // The methodology page draws no map, so skip the paint table and snapshot.
+      // The methodology page draws no map, so skip the paint table.
       // Consumers treat a null boot as "fetch it yourself".
       var mapless = /\/methodology\/?$/.test(location.pathname);
+
+      var manifest = !mapless
+        ? fetch(base + 'manifest.json', { signal: AbortSignal.timeout(30000) })
+            .then(function (r) { return ok(r).json(); })
+        : Promise.resolve(null);
+      window.__domapusManifest = manifest.catch(function () { return null; });
 
       // No inlined map (a build before the first pipeline run): resolve null.
       window.__domapusBoot = file && !mapless
         ? Promise.all([
-            fetch(base + 'manifest.json', { signal: AbortSignal.timeout(30000) }).then(function (r) { return ok(r).json(); }),
+            manifest,
             fetch(base + file, { signal: AbortSignal.timeout(30000) }).then(function (r) { return ok(r).arrayBuffer(); })
           ]).then(function (v) {
-            if (v[0].assets.paint[metric].file !== file) throw new Error('Release changed');
+            if (v[0]?.assets?.paint?.[metric]?.file !== file) throw new Error('Release changed');
             return { manifest: v[0], paint: v[1], metric: metric };
           }).catch(function () { return null; })
         : Promise.resolve(null);
-
-      window.__zipDataPromise = mapless
-        ? Promise.resolve(null)
-        : fetch(base + '%VITE_SNAPSHOT_FILE%', { signal: AbortSignal.timeout(120000) })
-            .then(function (r) { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
-            .catch(function () { return null; });
     })();
   </script>
 
   <!-- Favicon and Manifest links -->
-  <link rel="icon" href="/Logo.svg" type="image/svg+xml" />
-  <link rel="icon" href="/favicon.ico" type="image/x-icon" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
-  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
-  <link rel="manifest" href="/site.webmanifest" />
+  <link rel="icon" href="%BASE_URL%Logo.svg" type="image/svg+xml" />
+  <link rel="icon" href="%BASE_URL%favicon.ico" type="image/x-icon" />
+  <link rel="apple-touch-icon" sizes="180x180" href="%BASE_URL%apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="%BASE_URL%favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="%BASE_URL%favicon-16x16.png" />
+  <link rel="manifest" href="%BASE_URL%site.webmanifest" />
 
   <!-- Structured Data (JSON-LD) -->
   <script

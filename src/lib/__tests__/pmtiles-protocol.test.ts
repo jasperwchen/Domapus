@@ -1,8 +1,30 @@
 import { describe, it, expect, vi } from "vitest";
 import type { RequestParameters } from "maplibre-gl";
-import { shareTileFetches } from "../pmtiles-protocol";
+import { HeaderPrefixSource, shareTileFetches } from "../pmtiles-protocol";
 
 const tile = (url: string) => ({ url, type: "arrayBuffer" }) as RequestParameters;
+
+describe("HeaderPrefixSource", () => {
+  it.each([undefined, '"archive"'])("reuses the first leaf with ETag %s", async (etag) => {
+    const prefix = new Uint8Array(16_384);
+    prefix[906] = 19;
+    const fetchRange = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(prefix, { status: 206, headers: etag ? { ETag: etag } : {} }))
+      .mockResolvedValueOnce(new Response(new Uint8Array(32), { status: 206, headers: etag ? { ETag: etag } : {} }));
+    try {
+      const source = new HeaderPrefixSource("https://example.com/zips.pmtiles");
+      await source.getBytes(0, 16_384);
+      const leaf = await source.getBytes(906, 9001, undefined, etag);
+      expect(leaf.data.byteLength).toBe(9001);
+      expect(new Uint8Array(leaf.data)[0]).toBe(19);
+      expect(fetchRange).toHaveBeenCalledTimes(1);
+      await source.getBytes(16_380, 32, undefined, etag);
+      expect(fetchRange).toHaveBeenCalledTimes(2);
+    } finally {
+      fetchRange.mockRestore();
+    }
+  });
+});
 
 function deferredLoad() {
   // pmtiles resolves with a Uint8Array, not an ArrayBuffer.

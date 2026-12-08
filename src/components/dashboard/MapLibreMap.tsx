@@ -39,6 +39,9 @@ interface MapProps {
   /** Null until the snapshot lands. The map still paints without it — the paint
    *  table colours the fill — so nothing here may block on it. */
   store: ZipTable | null;
+  coreStore?: ZipTable | null;
+  onFullColour?: () => void;
+  onMapClick?: () => void;
   isLoading: boolean;
   loadingProgress?: ProgressData;
   /** The one live class authority. Swapping it bumps an epoch; the painter
@@ -53,6 +56,7 @@ interface MapProps {
     /** The move was the reset button's; the URL should drop its view, not record this one. */
     reset?: boolean,
   ) => void;
+  onZipTilesLoaded?: () => void;
   onUserInteraction?: () => void;
   /** Mark the ZIPs whose price disagrees with their neighbours. Off by default. */
   showLisa?: boolean;
@@ -135,10 +139,14 @@ export function MapLibreMap({
   searchTrigger,
   metroHighlight,
   store,
+  coreStore = store,
+  onFullColour,
+  onMapClick,
   isLoading,
   loadingProgress,
   classSource,
   onMapMove,
+  onZipTilesLoaded,
   onUserInteraction,
   showLisa = false,
   initialCenter,
@@ -152,19 +160,21 @@ export function MapLibreMap({
   // hard-coded `top`, and on phones it drifted away from the zoom buttons at a different size.
   // Inside the group it inherits their size, divider and position from MapLibre's CSS. Keep it there.
   const [navGroupEl, setNavGroupEl] = useState<HTMLElement | null>(null);
-  const [isMapReady, setIsMapReady] = useState(false);
+  const [zipStyle, setZipStyle] = useState(0);
+  const isMapReady = zipStyle > 0;
   const [error, setError] = useState<string | null>(null);
   const interactionsSetup = useRef(false);
-  const [pmtilesLoaded, setPmtilesLoaded] = useState(false);
   /** Colours have reached the map once; the loading veil must not come back over them. */
   const [hasPainted, setHasPainted] = useState(false);
   const mousemoveRafRef = useRef<number | null>(null);
   const lastMouseEventRef = useRef<MapMouseEvent | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
   const painterRef = useRef<ChoroplethPainter | null>(null);
+  const lastClassSourceRef = useRef<ClassSource | null>(null);
   const selectedMetricRef = useRef(selectedMetric);
   selectedMetricRef.current = selectedMetric;
   const highlightedZipRef = useRef<string | null>(null);
+  const metroZipsRef = useRef<readonly string[]>([]);
   /** The ZIP currently under the cursor, so the popup is rebuilt on change only. */
   const hoveredZipRef = useRef<string | null>(null);
   /** Features currently in the label source, so an already-empty source is not
@@ -203,10 +213,10 @@ export function MapLibreMap({
   }, []);
 
   // Refs for current data to avoid stale closures
-  const propsRef = useRef({ store, selectedMetric, onZipSelect });
+  const propsRef = useRef({ store, coreStore, selectedMetric, onZipSelect, onMapClick });
   useEffect(() => {
-    propsRef.current = { store, selectedMetric, onZipSelect };
-  }, [store, selectedMetric, onZipSelect]);
+    propsRef.current = { store, coreStore, selectedMetric, onZipSelect, onMapClick };
+  }, [store, coreStore, selectedMetric, onZipSelect, onMapClick]);
   const hasData = useMemo(() => (store?.n ?? 0) > 0, [store]);
   const recoverMapView = useCallback((map: maplibregl.Map) => {
     requestAnimationFrame(() => {
@@ -215,7 +225,364 @@ export function MapLibreMap({
     });
   }, []);
 
-  // 1. Initialize Map
+  const onMapMoveRef = useRef(onMapMove);
+  useEffect(() => {
+    onMapMoveRef.current = onMapMove;
+  }, [onMapMove]);
+  const onUserInteractionRef = useRef(onUserInteraction);
+  useEffect(() => {
+    onUserInteractionRef.current = onUserInteraction;
+  }, [onUserInteraction]);
+
+  const onZipTilesLoadedRef = useRef(onZipTilesLoaded);
+  useEffect(() => { onZipTilesLoadedRef.current = onZipTilesLoaded; }, [onZipTilesLoaded]);
+
+  // Map-wide handlers survive a style replacement.
+  const setupMapInteractions = useCallback((map: maplibregl.Map) => {
+    if (interactionsSetup.current) return;
+
+    const layerId = "zips-fill";
+
+    const notifyUserInteraction = () => {
+      if (userInteractionNotifiedRef.current) return;
+      userInteractionNotifiedRef.current = true;
+      onUserInteractionRef.current?.();
+    };
+
+    /** Clear the hover outline, wherever it currently is. */
+    const clearHover = () => {
+      if (hoveredZipRef.current === null) return;
+      if (map.getSource(HL_SOURCE)) {
+        map.setFeatureState(
+          { source: HL_SOURCE, sourceLayer: SOURCE_LAYER, id: hoveredZipRef.current },
+          { hovered: false },
+        );
+      }
+      hoveredZipRef.current = null;
+    };
+
+    const mousemoveHandler = (e: MapMouseEvent) => {
+      notifyUserInteraction();
+      lastMouseEventRef.current = e;
+      if (mousemoveRafRef.current) return;
+      mousemoveRafRef.current = requestAnimationFrame(() => {
+        const ev = lastMouseEventRef.current;
+        mousemoveRafRef.current = null;
+        if (!ev || !map.getLayer(layerId)) return;
+
+        try {
+          const features = map.queryRenderedFeatures(ev.point, { layers: [layerId] });
+          const isHovering = features.length > 0;
+          map.getCanvas().style.cursor = isHovering ? "pointer" : "";
+
+          if (!isHovering) {
+            popupRef.current?.remove();
+            clearHover();
+            return;
+          }
+
+          const props = features[0].properties ?? {};
+          const zipCode = (props.ZCTA5CE20 || props.zipCode || props.id) as string;
+          const { store: currentStore, selectedMetric: currentMetric } = propsRef.current;
+
+          if (!currentStore?.hasMetricPack(currentMetric)) {
+            popupRef.current?.remove();
+            clearHover();
+            return;
+          }
+
+          // Rebuild popup DOM only when the hovered ZIP changes; within a ZIP just move it.
+          if (zipCode && zipCode === hoveredZipRef.current && popupRef.current) {
+            popupRef.current.setLngLat(ev.lngLat);
+            return;
+          }
+
+          // One object per hover, materialised on demand — not 33,771 at load.
+          const row = zipCode ? currentStore?.get(zipCode) : null;
+
+          if (!row) {
+            popupRef.current?.remove();
+            clearHover();
+            return;
+          }
+
+          // The map itself reacting to the cursor. Without this the only hover
+          // feedback was the popup, so the surface being pointed at never
+          // acknowledged the pointer and the map read as unresponsive.
+          clearHover();
+          map.setFeatureState(
+            { source: HL_SOURCE, sourceLayer: SOURCE_LAYER, id: zipCode },
+            { hovered: true },
+          );
+          hoveredZipRef.current = zipCode;
+
+          if (!popupRef.current) {
+            popupRef.current = new maplibregl.Popup({
+              closeButton: false, offset: [0, -10], maxWidth: "320px"
+            });
+          }
+
+          popupRef.current
+            .setLngLat(ev.lngLat)
+            .setDOMContent(createMetricPopupContent(row, currentMetric))
+            .addTo(map);
+
+        } catch (err: unknown) {
+          const errMsg = err instanceof Error ? err.message : "Mousemove error";
+          console.error("mousemove error", err);
+          trackError("map_mousemove_error", errMsg);
+        }
+      });
+    };
+
+    const clickHandler = (e: MapMouseEvent) => {
+      propsRef.current.onMapClick?.();
+      notifyUserInteraction();
+      if (!map.getLayer(layerId)) return;
+      // Markers first, with a small hit box, then fall through to the fill.
+      const hit = map.getLayer(OUTLIER_LAYER)
+        ? map.queryRenderedFeatures(
+            [[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]],
+            { layers: [OUTLIER_LAYER] },
+          )
+        : [];
+      const features = hit.length
+        ? hit
+        : map.queryRenderedFeatures(e.point, { layers: [layerId] });
+
+      if (!features.length) return;
+
+      const props = features[0].properties ?? {};
+      const zipCode = (props.ZCTA5CE20 || props.zip || props.zipCode || props.id) as string;
+      const { coreStore: currentStore, onZipSelect: currentOnSelect } = propsRef.current;
+      if (!currentStore) {
+        // Paint can colour the map before the snapshot lands; search already
+        // explains this, clicks used to fail silently.
+        toast({
+          title: "Still loading ZIP details",
+          description: "The map is ready but the data behind it is not. Try again in a moment.",
+        });
+        return;
+      }
+      const row = zipCode ? currentStore.get(zipCode) : null;
+      if (row) currentOnSelect(row);
+    };
+
+    const mouseoutHandler = () => {
+      map.getCanvas().style.cursor = "";
+      popupRef.current?.remove();
+      clearHover();
+    };
+
+    const moveEndHandler = (e: maplibregl.MapLibreEvent & { reset?: boolean }) => {
+      const center = map.getCenter();
+      labelBuildRef.current();
+      onMapMoveRef.current(
+        () => loadedZips(map),
+        map.getBounds(),
+        { lat: center.lat, lng: center.lng, zoom: map.getZoom() },
+        e.reset === true,
+      );
+    };
+
+    map.on("mousemove", mousemoveHandler);
+    map.on("click", clickHandler);
+    map.on("mouseout", mouseoutHandler);
+    map.on("moveend", moveEndHandler);
+    map.on("sourcedata", (e) => {
+      if (e.sourceId === ZIP_SOURCE && e.isSourceLoaded) onZipTilesLoadedRef.current?.();
+    });
+
+    interactionsSetup.current = true;
+  }, []);
+
+  const installZipLayers = useCallback((map: maplibregl.Map) => {
+    try {
+      const pmtilesUrl = dataUrl("us_zip_codes.pmtiles");
+
+      for (const id of [ZIP_SOURCE, HL_SOURCE]) {
+        map.addSource(id, {
+          type: "vector",
+          url: `pmtiles://${pmtilesUrl}`,
+          promoteId: "ZCTA5CE20"
+        });
+      }
+
+      const layers = map.getStyle().layers;
+      const stateBoundaryLayer = layers.find((l: LayerSpecification) => l.id === "boundary_state");
+      const labelLayer = layers.find((l: LayerSpecification) => l.id === "watername_ocean");
+      const beforeId = stateBoundaryLayer?.id || labelLayer?.id;
+
+      // Fill layer. BOTH paint values are CONSTANT and are never rewritten:
+      // that is the entire choropleth fix. The class index lives in
+      // feature-state, which setFeatureState updates without a source reload.
+      map.addLayer({
+        id: "zips-fill",
+        type: "fill",
+        source: ZIP_SOURCE,
+        "source-layer": SOURCE_LAYER,
+        paint: {
+          "fill-color": classPaintExpression() as never,
+          "fill-opacity": classOpacityExpression() as never,
+        }
+      }, beforeId);
+
+      // Metro outline, outermost edge only. Every member ZIP strokes its own edge, then the mask
+      // repaints those ZIPs' own fill on top. An interior edge has a member on both sides, so
+      // both halves of its stroke are covered; an outer edge keeps the half that falls outside.
+      // Widths are double the ZIP highlight's because only half survives. Feature-state only,
+      // on HL_SOURCE, so the mask's class is copied there for the metro's members.
+      const inMetro: maplibregl.ExpressionSpecification = ["boolean", ["feature-state", "metro"], false];
+      map.addLayer({
+        id: "zips-metro-halo",
+        type: "line",
+        source: HL_SOURCE,
+        "source-layer": SOURCE_LAYER,
+        paint: {
+          "line-color": "#ffffff",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 3, 8, 6, 10, 10, 12, 12, 14],
+          "line-opacity": ["case", inMetro, 1, 0],
+        },
+      }, beforeId);
+      map.addLayer({
+        id: "zips-metro-line",
+        type: "line",
+        source: HL_SOURCE,
+        "source-layer": SOURCE_LAYER,
+        paint: {
+          "line-color": "#0086B3",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 3, 4, 6, 6, 10, 8, 12, 10],
+          "line-opacity": ["case", inMetro, 1, 0],
+        },
+      }, beforeId);
+      map.addLayer({
+        id: "zips-metro-mask",
+        type: "fill",
+        source: HL_SOURCE,
+        "source-layer": SOURCE_LAYER,
+        paint: {
+          "fill-color": classPaintExpression() as never,
+          "fill-opacity": ["case", inMetro, 1, 0],
+          // Antialiased edges let a sliver of the stroke through every interior seam.
+          "fill-antialias": false,
+        },
+      }, beforeId);
+
+      // Point sources for labels and outlier markers. A polygon clipped across tiles gets one
+      // symbol per piece (duplicate labels), and 47 outlier polygons are invisible at national zoom.
+      map.addSource(LABEL_SOURCE, { type: "geojson", data: EMPTY_FC });
+      map.addSource(OUTLIER_SOURCE, { type: "geojson", data: EMPTY_FC });
+
+      const isSelected: maplibregl.ExpressionSpecification = ["boolean", ["feature-state", "highlighted"], false];
+      const isHovered: maplibregl.ExpressionSpecification = ["boolean", ["feature-state", "hovered"], false];
+      map.addLayer({
+        id: "zips-selection-halo",
+        type: "line",
+        source: HL_SOURCE,
+        "source-layer": SOURCE_LAYER,
+        paint: {
+          "line-color": "#ffffff",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 3, 5, 6, 6, 10, 7, 12, 8],
+          "line-opacity": ["case", isSelected, 1, 0],
+        },
+      }, beforeId);
+
+      // Every ZIP's edge. Constant paint, so class writes on its source never touch it.
+      map.addLayer({
+        id: "zips-border",
+        type: "line",
+        source: ZIP_SOURCE,
+        "source-layer": SOURCE_LAYER,
+        paint: {
+          "line-color": "rgba(0,0,0,0.15)",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 3, 0.3, 6, 0.6, 10, 1.5, 12, 2],
+          // Below z4 the border network packs into fewer pixels and greys the choropleth (stroke ink
+          // ~0.198 km per km2 x width x km/px: darkening 4.8% at z4, 13.7% at z2). Opacity holds ink at
+          // its z4 level: 0.33 at z2, 0.67 at z3, 1 from z4. Recompute if line-width changes.
+          "line-opacity": ["interpolate", ["linear"], ["zoom"], 2, 0.33, 3, 0.67, 4, 1],
+        }
+      }, beforeId);
+
+      // Selected and hovered ZIP edges, over the plain border. Selection wins over hover.
+      map.addLayer({
+        id: "zips-highlight",
+        type: "line",
+        source: HL_SOURCE,
+        "source-layer": SOURCE_LAYER,
+        paint: {
+          "line-color": ["case", isSelected, "#0086B3", "#1f2937"],
+          "line-width": [
+            "interpolate", ["linear"], ["zoom"],
+            3, ["case", isSelected, 2, 1.2],
+            6, ["case", isSelected, 3, 1.8],
+            10, ["case", isSelected, 4, 2.5],
+            12, ["case", isSelected, 5, 3],
+          ],
+          "line-opacity": ["case", ["any", isSelected, isHovered], 1, 0],
+        }
+      }, beforeId);
+
+      // Price outliers: 47 ZIPs nationally, so this is cheap at any zoom and is
+      // built once rather than per view. Above the borders, below the labels.
+      map.addLayer({
+        id: OUTLIER_LAYER,
+        type: "circle",
+        source: OUTLIER_SOURCE,
+        layout: { visibility: "none" },
+        paint: {
+          "circle-color": outlierColorExpression() as never,
+          "circle-radius": [
+            "interpolate", ["linear"], ["zoom"], 3, 4, 7, 6, 12, 9,
+          ] as never,
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 1.5,
+          "circle-opacity": 0.95,
+        },
+      });
+
+      // One label per ZIP at its inner point. Overlap stays off to declutter dense metros.
+      map.addLayer({
+        id: "zips-labels",
+        type: "symbol",
+        source: LABEL_SOURCE,
+        minzoom: LABEL_MIN_ZOOM,
+        layout: {
+          "text-field": ["get", "zip"],
+          "text-font": ["Open Sans Regular", "Arial Unicode MS Regular"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 9, 10, 12, 14],
+          "text-allow-overlap": false,
+          "text-padding": 8,
+        },
+        paint: {
+          "text-color": "#1E40AF",
+          "text-halo-color": "rgba(255,255,255,0.95)",
+          "text-halo-width": 1.5,
+        },
+      });
+
+
+      painterRef.current?.dispose();
+      painterRef.current = new ChoroplethPainter(map);
+      highlightedZipRef.current = null;
+      metroZipsRef.current = [];
+      labelCountRef.current = 0;
+      if (hoveredZipRef.current) {
+        map.setFeatureState(
+          { source: HL_SOURCE, sourceLayer: SOURCE_LAYER, id: hoveredZipRef.current },
+          { hovered: true },
+        );
+      }
+      setZipStyle((revision) => revision + 1);
+      return true;
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : "Failed to load PMTiles";
+      console.error("Add PMTiles layer failed", err);
+      trackError("pmtiles_layer_failed", errMsg);
+      setError("Failed to load map data. Try refreshing.");
+      return false;
+    }
+  }, []);
+
   const createAndInitializeMap = useCallback((container: HTMLDivElement) => {
     addPMTilesProtocol();
     const dynamicPadding = getDynamicPadding(container);
@@ -253,20 +620,13 @@ export function MapLibreMap({
     }, "top-right");
 
     let styleLoaded = false;
-    // Cleared when the style arrives, not on `load`: `load` also waits for the first ZIP
-    // tiles, and a slow first load threw away a working basemap and blanked the background.
-    map.once("styledata", () => {
-      styleLoaded = true;
-      if (basemapTimeoutRef.current) clearTimeout(basemapTimeoutRef.current);
-    });
-
     let fellBack = false;
     const fallBackToPlainBasemap = (reason: string) => {
       if (fellBack) return;
       fellBack = styleLoaded = true;
       console.warn("[Map] Basemap unavailable, drawing without it:", reason);
       trackError("basemap_fallback", reason);
-      map.setStyle(FALLBACK_STYLE);
+      map.setStyle(FALLBACK_STYLE, { diff: false });
     };
     basemapTimeoutRef.current = setTimeout(
       () => fallBackToPlainBasemap(`no style after ${BASEMAP_TIMEOUT_MS} ms`), BASEMAP_TIMEOUT_MS,
@@ -298,24 +658,43 @@ export function MapLibreMap({
       fallBackToPlainBasemap(errMsg);
     });
 
-    map.once("load", () => {
-      mark("map:styleLoad");
+    countZipPaintRewrites(map);
+    // Used by the browser benchmarks.
+    (window as unknown as Record<string, unknown>).__map = map;
+
+    const onFirstTiles = () => {
+      if (!map.getSource(ZIP_SOURCE)) return;
+      map.off("idle", onFirstTiles);
+      mark("map:firstTiles");
+    };
+    map.on("idle", onFirstTiles);
+
+    let reportedInitialView = false;
+    map.on("style.load", () => {
+      styleLoaded = true;
       if (basemapTimeoutRef.current) clearTimeout(basemapTimeoutRef.current);
+      if (!reportedInitialView) mark("map:styleLoad");
+      // The style's layers exist here, and ZIP tiles can start alongside basemap tiles.
+      if (map.getSource(ZIP_SOURCE)) return;
       applyLabelContrast(map);
-      setIsMapReady(true);
-      const center = map.getCenter();
-      onMapMoveRef.current(
-        () => loadedZips(map),
-        map.getBounds(),
-        { lat: center.lat, lng: center.lng, zoom: map.getZoom() }
-      );
+      if (!installZipLayers(map)) return;
+      if (!reportedInitialView) {
+        reportedInitialView = true;
+        const center = map.getCenter();
+        onMapMoveRef.current(
+          () => loadedZips(map),
+          map.getBounds(),
+          { lat: center.lat, lng: center.lng, zoom: map.getZoom() },
+        );
+      }
+      setupMapInteractions(map);
     });
 
     map.setStyle(BASEMAP_STYLE, { transformStyle: withoutTransportation });
     return map;
-  }, [applyLabelContrast, getDynamicPadding, recoverMapView]);
+  }, [applyLabelContrast, getDynamicPadding, installZipLayers, recoverMapView, setupMapInteractions]);
 
-  // 2. Setup Map Instance
+  // Set up and tear down the map instance.
   useEffect(() => {
     if (!mapContainer.current) return;
     if (mapRef.current) return;
@@ -410,7 +789,7 @@ export function MapLibreMap({
         }
         mapRef.current = null;
       }
-      setIsMapReady(false);
+      setZipStyle(0);
       interactionsSetup.current = false;
     };
   }, [createAndInitializeMap, recoverMapView]);
@@ -429,403 +808,59 @@ export function MapLibreMap({
     }
   }, [isMapReady, navigationView, getDynamicPadding]);
 
-  const onMapMoveRef = useRef(onMapMove);
+  // Paint the choropleth: feature-state only; the paint expression is constant.
   useEffect(() => {
-    onMapMoveRef.current = onMapMove;
-  }, [onMapMove]);
-  const onUserInteractionRef = useRef(onUserInteraction);
-  useEffect(() => {
-    onUserInteractionRef.current = onUserInteraction;
-  }, [onUserInteraction]);
-
-  // 3. Setup Interactions
-  const setupMapInteractions = useCallback(() => {
-    const map = mapRef.current;
-    if (!map || interactionsSetup.current) return;
-
-    const layerId = "zips-fill";
-
-    const notifyUserInteraction = () => {
-      if (userInteractionNotifiedRef.current) return;
-      userInteractionNotifiedRef.current = true;
-      onUserInteractionRef.current?.();
-    };
-
-    /** Clear the hover outline, wherever it currently is. */
-    const clearHover = () => {
-      if (hoveredZipRef.current === null) return;
-      map.setFeatureState(
-        { source: HL_SOURCE, sourceLayer: SOURCE_LAYER, id: hoveredZipRef.current },
-        { hovered: false },
-      );
-      hoveredZipRef.current = null;
-    };
-
-    const mousemoveHandler = (e: MapMouseEvent) => {
-      notifyUserInteraction();
-      lastMouseEventRef.current = e;
-      if (mousemoveRafRef.current) return;
-      mousemoveRafRef.current = requestAnimationFrame(() => {
-        const ev = lastMouseEventRef.current;
-        mousemoveRafRef.current = null;
-        if (!ev) return;
-
-        try {
-          const features = map.queryRenderedFeatures(ev.point, { layers: [layerId] });
-          const isHovering = features.length > 0;
-          map.getCanvas().style.cursor = isHovering ? "pointer" : "";
-
-          if (!isHovering) {
-            popupRef.current?.remove();
-            clearHover();
-            return;
-          }
-
-          const props = features[0].properties ?? {};
-          const zipCode = (props.ZCTA5CE20 || props.zipCode || props.id) as string;
-          const { store: currentStore, selectedMetric: currentMetric } = propsRef.current;
-
-          // Rebuild popup DOM only when the hovered ZIP changes; within a ZIP just move it.
-          if (zipCode && zipCode === hoveredZipRef.current && popupRef.current) {
-            popupRef.current.setLngLat(ev.lngLat);
-            return;
-          }
-
-          // One object per hover, materialised on demand — not 33,771 at load.
-          const row = zipCode ? currentStore?.get(zipCode) : null;
-
-          if (!row) {
-            popupRef.current?.remove();
-            clearHover();
-            return;
-          }
-
-          // The map itself reacting to the cursor. Without this the only hover
-          // feedback was the popup, so the surface being pointed at never
-          // acknowledged the pointer and the map read as unresponsive.
-          clearHover();
-          map.setFeatureState(
-            { source: HL_SOURCE, sourceLayer: SOURCE_LAYER, id: zipCode },
-            { hovered: true },
-          );
-          hoveredZipRef.current = zipCode;
-
-          if (!popupRef.current) {
-            popupRef.current = new maplibregl.Popup({
-              closeButton: false, offset: [0, -10], maxWidth: "320px"
-            });
-          }
-
-          popupRef.current
-            .setLngLat(ev.lngLat)
-            .setDOMContent(createMetricPopupContent(row, currentMetric))
-            .addTo(map);
-
-        } catch (err: unknown) {
-          const errMsg = err instanceof Error ? err.message : "Mousemove error";
-          console.error("mousemove error", err);
-          trackError("map_mousemove_error", errMsg);
-        }
-      });
-    };
-
-    const clickHandler = (e: MapMouseEvent) => {
-      notifyUserInteraction();
-      // Markers first, with a small hit box, then fall through to the fill.
-      const hit = map.getLayer(OUTLIER_LAYER)
-        ? map.queryRenderedFeatures(
-            [[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]],
-            { layers: [OUTLIER_LAYER] },
-          )
-        : [];
-      const features = hit.length
-        ? hit
-        : map.queryRenderedFeatures(e.point, { layers: [layerId] });
-
-      if (!features.length) return;
-
-      const props = features[0].properties ?? {};
-      const zipCode = (props.ZCTA5CE20 || props.zip || props.zipCode || props.id) as string;
-      const { store: currentStore, onZipSelect: currentOnSelect } = propsRef.current;
-      if (!currentStore) {
-        // Paint can colour the map before the snapshot lands; search already
-        // explains this, clicks used to fail silently.
-        toast({
-          title: "Still loading ZIP details",
-          description: "The map is ready but the data behind it is not. Try again in a moment.",
-        });
-        return;
-      }
-      const row = zipCode ? currentStore.get(zipCode) : null;
-      if (row) currentOnSelect(row);
-    };
-
-    const mouseoutHandler = () => {
-      map.getCanvas().style.cursor = "";
-      popupRef.current?.remove();
-      clearHover();
-    };
-
-    const moveEndHandler = (e: maplibregl.MapLibreEvent & { reset?: boolean }) => {
-      const center = map.getCenter();
-      labelBuildRef.current();
-      onMapMoveRef.current(
-        () => loadedZips(map),
-        map.getBounds(),
-        { lat: center.lat, lng: center.lng, zoom: map.getZoom() },
-        e.reset === true,
-      );
-    };
-
-    map.on("mousemove", mousemoveHandler);
-    map.on("click", clickHandler);
-    map.on("mouseout", mouseoutHandler);
-    map.on("moveend", moveEndHandler);
-
-    interactionsSetup.current = true;
-  }, []);
-
-  // 4. Add PMTiles Source & Layer
-  useEffect(() => {
-    if (!isMapReady || !mapRef.current) return;
-    const map = mapRef.current;
-
-    if (map.getSource(ZIP_SOURCE)) return;
-
-    try {
-      const pmtilesUrl = dataUrl("us_zip_codes.pmtiles");
-
-      for (const id of [ZIP_SOURCE, HL_SOURCE]) {
-        map.addSource(id, {
-          type: "vector",
-          url: `pmtiles://${pmtilesUrl}`,
-          promoteId: "ZCTA5CE20"
-        });
-      }
-
-      const layers = map.getStyle().layers;
-      const stateBoundaryLayer = layers.find((l: LayerSpecification) => l.id === "boundary_state");
-      const labelLayer = layers.find((l: LayerSpecification) => l.id === "watername_ocean");
-      const beforeId = stateBoundaryLayer?.id || labelLayer?.id;
-
-      // Fill layer. BOTH paint values are CONSTANT and are never rewritten:
-      // that is the entire choropleth fix. The class index lives in
-      // feature-state, which setFeatureState updates without a source reload.
-      map.addLayer({
-        id: "zips-fill",
-        type: "fill",
-        source: ZIP_SOURCE,
-        "source-layer": SOURCE_LAYER,
-        paint: {
-          "fill-color": classPaintExpression() as never,
-          "fill-opacity": classOpacityExpression() as never,
-        }
-      }, beforeId);
-
-      // Metro outline, outermost edge only. Every member ZIP strokes its own edge, then the mask
-      // repaints those ZIPs' own fill on top. An interior edge has a member on both sides, so
-      // both halves of its stroke are covered; an outer edge keeps the half that falls outside.
-      // Widths are double the ZIP highlight's because only half survives. Feature-state only,
-      // on HL_SOURCE, so the mask's class is copied there for the metro's members.
-      const inMetro: maplibregl.ExpressionSpecification = ["boolean", ["feature-state", "metro"], false];
-      map.addLayer({
-        id: "zips-metro-halo",
-        type: "line",
-        source: HL_SOURCE,
-        "source-layer": SOURCE_LAYER,
-        paint: {
-          "line-color": "#ffffff",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 3, 8, 6, 10, 10, 12, 12, 14],
-          "line-opacity": ["case", inMetro, 1, 0],
-        },
-      }, beforeId);
-      map.addLayer({
-        id: "zips-metro-line",
-        type: "line",
-        source: HL_SOURCE,
-        "source-layer": SOURCE_LAYER,
-        paint: {
-          "line-color": "#0086B3",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 3, 4, 6, 6, 10, 8, 12, 10],
-          "line-opacity": ["case", inMetro, 1, 0],
-        },
-      }, beforeId);
-      map.addLayer({
-        id: "zips-metro-mask",
-        type: "fill",
-        source: HL_SOURCE,
-        "source-layer": SOURCE_LAYER,
-        paint: {
-          "fill-color": classPaintExpression() as never,
-          "fill-opacity": ["case", inMetro, 1, 0],
-          // Antialiased edges let a sliver of the stroke through every interior seam.
-          "fill-antialias": false,
-        },
-      }, beforeId);
-
-      // Point sources for labels and outlier markers. A polygon clipped across tiles gets one
-      // symbol per piece (duplicate labels), and 47 outlier polygons are invisible at national zoom.
-      map.addSource(LABEL_SOURCE, { type: "geojson", data: EMPTY_FC });
-      map.addSource(OUTLIER_SOURCE, { type: "geojson", data: EMPTY_FC });
-
-      painterRef.current = new ChoroplethPainter(map);
-      countZipPaintRewrites(map);
-      // Debug handle. bench/verify-choropleth.mjs and any console session need
-      // a way to reach the map; without one the acceptance check cannot be run
-      // against a production build, which is the only build worth checking.
-      (window as unknown as Record<string, unknown>).__map = map;
-
-      const isSelected: maplibregl.ExpressionSpecification = ["boolean", ["feature-state", "highlighted"], false];
-      const isHovered: maplibregl.ExpressionSpecification = ["boolean", ["feature-state", "hovered"], false];
-      map.addLayer({
-        id: "zips-selection-halo",
-        type: "line",
-        source: HL_SOURCE,
-        "source-layer": SOURCE_LAYER,
-        paint: {
-          "line-color": "#ffffff",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 3, 5, 6, 6, 10, 7, 12, 8],
-          "line-opacity": ["case", isSelected, 1, 0],
-        },
-      }, beforeId);
-
-      // Every ZIP's edge. Constant paint, so class writes on its source never touch it.
-      map.addLayer({
-        id: "zips-border",
-        type: "line",
-        source: ZIP_SOURCE,
-        "source-layer": SOURCE_LAYER,
-        paint: {
-          "line-color": "rgba(0,0,0,0.15)",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 3, 0.3, 6, 0.6, 10, 1.5, 12, 2],
-          // Below z4 the border network packs into fewer pixels and greys the choropleth (stroke ink
-          // ~0.198 km per km2 x width x km/px: darkening 4.8% at z4, 13.7% at z2). Opacity holds ink at
-          // its z4 level: 0.33 at z2, 0.67 at z3, 1 from z4. Recompute if line-width changes.
-          "line-opacity": ["interpolate", ["linear"], ["zoom"], 2, 0.33, 3, 0.67, 4, 1],
-        }
-      }, beforeId);
-
-      // Selected and hovered ZIP edges, over the plain border. Selection wins over hover.
-      map.addLayer({
-        id: "zips-highlight",
-        type: "line",
-        source: HL_SOURCE,
-        "source-layer": SOURCE_LAYER,
-        paint: {
-          "line-color": ["case", isSelected, "#0086B3", "#1f2937"],
-          "line-width": [
-            "interpolate", ["linear"], ["zoom"],
-            3, ["case", isSelected, 2, 1.2],
-            6, ["case", isSelected, 3, 1.8],
-            10, ["case", isSelected, 4, 2.5],
-            12, ["case", isSelected, 5, 3],
-          ],
-          "line-opacity": ["case", ["any", isSelected, isHovered], 1, 0],
-        }
-      }, beforeId);
-
-      // Price outliers: 47 ZIPs nationally, so this is cheap at any zoom and is
-      // built once rather than per view. Above the borders, below the labels.
-      map.addLayer({
-        id: OUTLIER_LAYER,
-        type: "circle",
-        source: OUTLIER_SOURCE,
-        layout: { visibility: "none" },
-        paint: {
-          "circle-color": outlierColorExpression() as never,
-          "circle-radius": [
-            "interpolate", ["linear"], ["zoom"], 3, 4, 7, 6, 12, 9,
-          ] as never,
-          "circle-stroke-color": "#ffffff",
-          "circle-stroke-width": 1.5,
-          "circle-opacity": 0.95,
-        },
-      });
-
-      // One label per ZIP at its inner point. Overlap stays off to declutter dense metros.
-      map.addLayer({
-        id: "zips-labels",
-        type: "symbol",
-        source: LABEL_SOURCE,
-        minzoom: LABEL_MIN_ZOOM,
-        layout: {
-          "text-field": ["get", "zip"],
-          "text-font": ["Open Sans Regular", "Arial Unicode MS Regular"],
-          "text-size": ["interpolate", ["linear"], ["zoom"], 9, 10, 12, 14],
-          "text-allow-overlap": false,
-          "text-padding": 8,
-        },
-        paint: {
-          "text-color": "#1E40AF",
-          "text-halo-color": "rgba(255,255,255,0.95)",
-          "text-halo-width": 1.5,
-        },
-      });
-
-
-      map.once("idle", () => {
-        mark("map:firstTiles");
-      });
-
-      // Proactively set loaded when source is added
-      setPmtilesLoaded(true);
-      setupMapInteractions();
-
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : "Failed to load PMTiles";
-      console.error("Add PMTiles layer failed", err);
-      trackError("pmtiles_layer_failed", errMsg);
-      setError("Failed to load map data. Try refreshing.");
-    }
-  }, [isMapReady, setupMapInteractions]);
-
-  // 5. Paint the choropleth: feature-state only; the paint expression is constant.
-  useEffect(() => {
-    if (!isMapReady || !pmtilesLoaded || !classSource) return;
     const painter = painterRef.current;
-    if (!painter) return;
+    if (!zipStyle || !painter) return;
+    if (!classSource) {
+      // A replacement style still needs the previous colours while a new metric downloads.
+      if (lastClassSourceRef.current) painter.schedule(lastClassSourceRef.current);
+      return;
+    }
+    lastClassSourceRef.current = classSource;
     const ticket = metricSwitchTicket(selectedMetric);
     painter.schedule(classSource, () => {
       if (selectedMetricRef.current !== selectedMetric) return;
       setHasPainted(true);
+      onFullColour?.();
       finishMetricSwitch(ticket);
       trackOnce("map_first_colour", { metric: selectedMetric, value_ms: Math.round(performance.now()) });
     });
-  }, [isMapReady, pmtilesLoaded, classSource, selectedMetric]);
+  }, [zipStyle, classSource, selectedMetric, onFullColour]);
 
   // Build outliers from the snapshot; the toggle only changes visibility.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !isMapReady || !store) return;
+    if (!map || !zipStyle || !coreStore) return;
     const src = map.getSource(OUTLIER_SOURCE) as maplibregl.GeoJSONSource | undefined;
     if (!src) return;
 
-    const { lng, lat } = store.anchors();
+    const { lng, lat } = coreStore.anchors();
     const features: PointFC["features"] = [];
-    for (let row = 0; row < store.n; row++) {
-      const cls = store.valueAt("lisa", row);
+    for (let row = 0; row < coreStore.n; row++) {
+      const cls = coreStore.valueAt("lisa", row);
       if ((cls !== 3 && cls !== 4) || Number.isNaN(lng[row]) || Number.isNaN(lat[row])) continue;
       features.push({
         type: "Feature",
         geometry: { type: "Point", coordinates: [lng[row], lat[row]] },
-        properties: { zip: store.zips[row], cls },
+        properties: { zip: coreStore.zips[row], cls },
       });
     }
     src.setData({ type: "FeatureCollection", features });
-  }, [isMapReady, store]);
+  }, [zipStyle, coreStore]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !isMapReady || !map.getLayer(OUTLIER_LAYER)) return;
+    if (!map || !zipStyle || !map.getLayer(OUTLIER_LAYER)) return;
     map.setLayoutProperty(OUTLIER_LAYER, "visibility", showLisa ? "visible" : "none");
-  }, [isMapReady, showLisa]);
+  }, [zipStyle, showLisa]);
 
-  // 5c. ZIP number labels, refreshed on view change above LABEL_MIN_ZOOM. Filters
+  // ZIP number labels, refreshed on view change above LABEL_MIN_ZOOM. Filters
   // on the anchor point (where the label is drawn), not the bbox, so it does not
   // depend on the bbox columns passing their scale check.
   const labelBuild = useCallback(() => {
     const map = mapRef.current;
-    const s = propsRef.current.store;
+    const s = propsRef.current.coreStore;
     if (!map || !s) return;
     const src = map.getSource(LABEL_SOURCE) as maplibregl.GeoJSONSource | undefined;
     if (!src) return;
@@ -865,21 +900,29 @@ export function MapLibreMap({
   const labelBuildRef = useRef(labelBuild);
   useEffect(() => { labelBuildRef.current = labelBuild; }, [labelBuild]);
   // The snapshot can land after the first moveend, so build once when it does.
-  useEffect(() => { if (isMapReady && store) labelBuild(); }, [isMapReady, store, labelBuild]);
+  useEffect(() => { if (zipStyle && coreStore) labelBuild(); }, [zipStyle, coreStore, labelBuild]);
 
   // The hover handler only rebuilds the popup when the ZIP under the cursor changes, so a
   // metric switch under a still cursor has to rebuild it here.
   useEffect(() => {
     const zip = hoveredZipRef.current;
-    const row = zip ? store?.get(zip) : null;
-    if (row && popupRef.current?.isOpen()) {
+    if (!zip || !popupRef.current?.isOpen()) return;
+    const row = store?.hasMetricPack(selectedMetric) ? store.get(zip) : null;
+    if (row) {
       popupRef.current.setDOMContent(createMetricPopupContent(row, selectedMetric));
+      return;
     }
+    popupRef.current.remove();
+    const map = mapRef.current;
+    if (map?.getSource(HL_SOURCE)) {
+      map.setFeatureState({ source: HL_SOURCE, sourceLayer: SOURCE_LAYER, id: zip }, { hovered: false });
+    }
+    hoveredZipRef.current = null;
   }, [selectedMetric, store]);
 
   // Selection follows the open panel; searching only controls camera movement.
   useEffect(() => {
-    if (!isMapReady || !mapRef.current || !pmtilesLoaded) return;
+    if (!zipStyle || !mapRef.current) return;
     const map = mapRef.current;
     if (!map.getSource(HL_SOURCE)) return;
 
@@ -898,43 +941,47 @@ export function MapLibreMap({
       );
     }
     highlightedZipRef.current = selectedZip ?? null;
-  }, [isMapReady, pmtilesLoaded, selectedZip]);
+  }, [zipStyle, selectedZip]);
 
   useEffect(() => {
-    if (!isMapReady || !mapRef.current || !pmtilesLoaded || !searchZip) return;
-    const target = store?.get(searchZip);
+    if (!isMapReady || !mapRef.current || !searchZip) return;
+    const target = coreStore?.get(searchZip);
     if (!target) return;
     const map = mapRef.current;
     const { longitude, latitude } = target;
     if (longitude !== null && latitude !== null && Number.isFinite(longitude) && Number.isFinite(latitude)) {
       map.flyTo({ center: [longitude, latitude], zoom: 10, duration: 1500 });
     }
-  }, [isMapReady, pmtilesLoaded, searchZip, searchTrigger, store]);
+  }, [isMapReady, searchZip, searchTrigger, coreStore]);
 
 
-  const metroZipsRef = useRef<readonly string[]>([]);
   useEffect(() => {
     const map = mapRef.current;
-    if (!isMapReady || !map || !pmtilesLoaded || !map.getSource(HL_SOURCE)) return;
+    if (!zipStyle || !map || !map.getSource(HL_SOURCE)) return;
     const target = { source: HL_SOURCE, sourceLayer: SOURCE_LAYER };
     for (const id of metroZipsRef.current) map.setFeatureState({ ...target, id }, { metro: false });
     const zips = metroHighlight?.zips ?? [];
     for (const id of zips) map.setFeatureState({ ...target, id }, { metro: true });
     metroZipsRef.current = zips;
-    if (metroHighlight?.bounds) {
+  }, [zipStyle, metroHighlight]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (isMapReady && map && metroHighlight?.bounds) {
       const padding = mapContainer.current ? getDynamicPadding(mapContainer.current) : 40;
       map.fitBounds(metroHighlight.bounds, { padding, duration: 1500, maxZoom: 11 });
     }
-  }, [isMapReady, pmtilesLoaded, metroHighlight, getDynamicPadding]);
+  }, [isMapReady, metroHighlight, getDynamicPadding]);
 
   // The mask repaints metro members in their own colour, so it needs their class on HL_SOURCE.
   useEffect(() => {
     const map = mapRef.current;
-    if (!isMapReady || !map || !pmtilesLoaded || !classSource || !map.getSource(HL_SOURCE)) return;
+    const source = classSource ?? lastClassSourceRef.current;
+    if (!zipStyle || !map || !source || !map.getSource(HL_SOURCE)) return;
     for (const id of metroHighlight?.zips ?? []) {
-      map.setFeatureState({ source: HL_SOURCE, sourceLayer: SOURCE_LAYER, id }, { k: classSource.classOf(id) });
+      map.setFeatureState({ source: HL_SOURCE, sourceLayer: SOURCE_LAYER, id }, { k: source.classOf(id) });
     }
-  }, [isMapReady, pmtilesLoaded, metroHighlight, classSource]);
+  }, [zipStyle, metroHighlight, classSource]);
 
   const handleResetBounds = useCallback(() => {
     const map = mapRef.current;

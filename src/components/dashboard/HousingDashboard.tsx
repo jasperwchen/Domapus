@@ -1,9 +1,8 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import type * as maplibregl from "maplibre-gl";
-import { useDataWorker } from "@/hooks/useDataWorker";
+import { useSnapshotPacks } from "@/hooks/useSnapshotPacks";
 import { ZipData } from "./map/types";
 import { MapExport } from "@/components/MapExport";
-import { dataUrl } from "@/lib/data-url";
 import {
   PaintTableSource,
   ViewportClassSource,
@@ -11,9 +10,8 @@ import {
   type ClassSource,
 } from "@/lib/class-source";
 import { CHOROPLETH_COLORS } from "@/lib/choropleth";
-import { boot, takeSnapshotPrefetch, fetchManifest, fetchPaint, outlierCount, type Manifest } from "@/lib/manifest";
+import { boot, bootManifest, fetchManifest, fetchPaint, prefetchPaints, outlierCount, type Manifest } from "@/lib/manifest";
 import { PaintTable } from "@/lib/paint-table";
-import { ZipTable } from "@/lib/zip-table";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { toast } from "@/hooks/use-toast";
 import { TopBar } from "./TopBar";
@@ -22,7 +20,6 @@ import { Legend } from "./Legend";
 import { Sidebar } from "./Sidebar";
 import { MetricType } from "./MetricSelector";
 import { useUrlState, parseView } from "@/hooks/useUrlState";
-import { setHistoryRelease } from "@/lib/history";
 import { formatPeriod, formatRedfinWindow } from "@/lib/data-dates";
 import { PAINTED_METRICS } from "@/lib/metrics";
 import { MobileBottomSheet } from "./MobileBottomSheet";
@@ -32,6 +29,7 @@ import type { MetroHighlight } from "./MapLibreMap";
 import { track, trackOnce } from "@/lib/analytics";
 import { EmbedCredit } from "./Embed";
 import { isEmbed } from "@/lib/embed";
+import { useMapPresence } from "@/lib/map-presence";
 
 function readUrlParams(search: string) {
   const params = new URLSearchParams(search);
@@ -47,6 +45,7 @@ function readUrlParams(search: string) {
 
 export function HousingDashboard() {
   const isMobile = useIsMobile();
+  const { visible } = useMapPresence();
   const { setUrlState, navigation } = useUrlState();
   const [initialUrlState] = useState(() => readUrlParams(navigation.search));
   const [embed] = useState(() => isEmbed(navigation.search));
@@ -55,7 +54,8 @@ export function HousingDashboard() {
   const navigationView = useMemo(() => navigation === initialNavigation.current
     ? undefined : parseView(new URLSearchParams(navigation.search)), [navigation]);
 
-  const [selectedMetric, setSelectedMetric] = useState<MetricType>((initialUrlState.metric as MetricType) || "zhvi");
+  const initialMetric = (initialUrlState.metric as MetricType) || "zhvi";
+  const [selectedMetric, setSelectedMetric] = useState(initialMetric);
   const [selectedZip, setSelectedZip] = useState<ZipData | null>(null);
   // Sheet body lags selectedZip by one close animation so the slide-down is not empty.
   const [sheetZip, setSheetZip] = useState<ZipData | null>(null);
@@ -68,17 +68,17 @@ export function HousingDashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isExportMode, setIsExportMode] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [detailsError, setDetailsError] = useState(false);
+  const [detailsStarted, setDetailsStarted] = useState(false);
   const [detailsAttempt, setDetailsAttempt] = useState(0);
   const [autoScale, setAutoScale] = useState(false);
   const [showLisa, setShowLisa] = useState(false);
+  const [metroHighlight, setMetroHighlight] = useState<MetroHighlight | null>(null);
 
   // Two independent artifacts, and the whole point is that they arrive
   // independently. The paint table colours the map; the snapshot backs hover,
-  // search, the sidebar and export. Nothing waits for the snapshot to paint.
+  // search, the sidebar and export. Painting can begin before any pack arrives.
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [paint, setPaint] = useState<PaintTable | null>(null);
-  const [store, setStore] = useState<ZipTable | null>(null);
   const [visibleRows, setVisibleRows] = useState<Int32Array | null>(null);
 
   const lastBoundsRef = useRef<maplibregl.LngLatBounds | null>(null);
@@ -86,7 +86,19 @@ export function HousingDashboard() {
   const initialLoadRef = useRef(false);
   const hasUserInteractedRef = useRef(false);
 
-  const { processData, isLoading, progress } = useDataWorker();
+  const startDetails = useCallback(() => setDetailsStarted(true), []);
+  const { store, core, complete, detailsError, isLoading, progress } =
+    useSnapshotPacks(manifest, selectedMetric, visible, detailsStarted, detailsAttempt);
+
+  useEffect(() => {
+    if (!visible || detailsStarted) return;
+    if (new URLSearchParams(navigation.search).has("zip")) {
+      startDetails();
+      return;
+    }
+    const timer = setTimeout(startDetails, Math.max(0, 15_000 - performance.now()));
+    return () => clearTimeout(timer);
+  }, [visible, detailsStarted, navigation.search, startDetails]);
 
   useEffect(() => {
     if (embed) {
@@ -134,8 +146,11 @@ export function HousingDashboard() {
       try {
         try {
           // index.html started both fetches in one tick before the bundle parsed.
-          const booted = manifestRef.current ? null : await boot();
-          mf = manifestRef.current ?? booted?.manifest ?? (await fetchManifest());
+          const booting = manifestRef.current ? null : boot();
+          mf = manifestRef.current ??
+            (await (bootManifest() ?? booting?.then(result => result?.manifest))) ?? (await fetchManifest());
+          if (alive && !manifestRef.current) setManifest(mf);
+          const booted = selectedMetric === initialMetric ? await booting : null;
           const buf =
             booted && booted.metric === selectedMetric
               ? booted.paint
@@ -172,59 +187,23 @@ export function HousingDashboard() {
       if (!alive) return;
       manifestRef.current = mf;
       paintedMetricRef.current = selectedMetric;
-      setManifest(mf);
+      setManifest(current => current &&
+        current.release_id === mf.release_id && current.generated_utc === mf.generated_utc ? current : mf);
       setPaint(table);
     })();
 
     return () => { alive = false; };
-  }, [selectedMetric, setUrlState]);
+  }, [initialMetric, selectedMetric, setUrlState]);
 
-  // --- The interaction path: the snapshot, off the critical path -------------
+  const release = manifest?.release_id ?? manifest?.generated_utc;
   useEffect(() => {
-    if (!manifest) return;
-    let alive = true;
-    setStore(null);
+    initialLoadRef.current = false;
     setSelectedZip(null);
     setSheetZip(null);
     setCompareZip(null);
-    setDetailsError(false);
-
-    (async () => {
-      const url = dataUrl(manifest.assets.snapshot);
-      // Once only: the buffer is transferred below and this component remounts
-      // on browser Back out of the methodology route. See takeSnapshotPrefetch.
-      const early: ArrayBuffer | null = detailsAttempt === 0 ? await takeSnapshotPrefetch() : null;
-
-      try {
-        let result = await processData(
-          { type: "LOAD_SNAPSHOT", data: { url, prefetchedBuffer: early ?? undefined } },
-          // Without the prefetch the timer also covers a ~2.5 MB download, ~50 s on slow 3G.
-          { transfer: early ? [early] : [], timeout: early ? 30_000 : 120_000 },
-        );
-        const matches = () => manifest.release_id
-          ? result.header.release_id === manifest.release_id
-          : result.header.built_utc === manifest.generated_utc;
-        if (!matches() && early) {
-          result = await processData({ type: "LOAD_SNAPSHOT", data: { url } }, { timeout: 120_000 });
-        }
-        if (!matches()) throw new Error("Data release changed. Reload to use the latest release.");
-        if (!alive) return;
-        setHistoryRelease(manifest);
-        setStore(ZipTable.from(result.header, result.buffers));
-      } catch (error: unknown) {
-        console.error("[HousingDashboard] Failed to load housing data:", error);
-        // A failed snapshot degrades hover and search; it does NOT blank the map,
-        // because the paint table is what colours it. Only surface a full-page
-        // error if the paint path also failed.
-        if (alive) {
-          setDetailsError(true);
-        }
-      }
-    })();
-
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [manifest?.release_id, manifest?.generated_utc, detailsAttempt]);
+    setSidebarOpen(false);
+    setMetroHighlight(null);
+  }, [release]);
 
   // A map click in compare mode means "compare against this one", not "switch to
   // this one". The URL keeps naming the primary ZIP: it is what the panel is
@@ -245,27 +224,26 @@ export function HousingDashboard() {
     setUrlState({ zip: zip.zipCode, metric: selectedMetric });
   }, [mode, selectedZip, selectedMetric, setUrlState]);
 
-  const metroIndex = useMemo(() => (store ? buildMetroIndex(store) : null), [store]);
-  const [metroHighlight, setMetroHighlight] = useState<MetroHighlight | null>(null);
+  const metroIndex = useMemo(() => (core ? buildMetroIndex(core) : null), [core]);
 
   // A fresh object per pick, so picking the same metro again refits the camera.
   const handleMetroSearch = useCallback((metro: string | null) => {
-    const zips = metro && store ? metroIndex?.zipsOf.get(metro) : undefined;
-    if (!metro || !zips || !store) {
+    const zips = metro && core ? metroIndex?.zipsOf.get(metro) : undefined;
+    if (!metro || !zips || !core) {
       setMetroHighlight(null);
       return;
     }
     hasUserInteractedRef.current = true;
     track("search", { search_type: "metro", search_term: metro, found: true });
-    setMetroHighlight({ name: metro, zips, bounds: metroBounds(store, zips) });
-  }, [store, metroIndex]);
+    setMetroHighlight({ name: metro, zips, bounds: metroBounds(core, zips) });
+  }, [core, metroIndex]);
 
   const handleSearch = useCallback((zip: string) => {
     hasUserInteractedRef.current = true;
 
     // Search selects like a map click, obeying the same compare-mode rule.
-    const row = store?.get(zip);
-    if (store) track("search", { search_type: "zip", found: !!row });
+    const row = core?.get(zip);
+    if (core) track("search", { search_type: "zip", found: !!row });
     if (row) {
       setSearchZip(row.zipCode);
       setSearchTrigger(prev => prev + 1);
@@ -276,7 +254,7 @@ export function HousingDashboard() {
     // A miss was silent, which reads as a broken search box rather than as an
     // answer. The two cases are different and the reader can act on both.
     toast(
-      store
+      core
         ? {
             title: `No data for ZIP ${zip}`,
             description:
@@ -287,7 +265,7 @@ export function HousingDashboard() {
             description: "The map is ready but the data behind it is not. Try again in a moment.",
           },
     );
-  }, [store, handleZipSelect]);
+  }, [core, handleZipSelect]);
 
   // Closing the panel ends compare mode. The next ZIP the user clicks opens on
   // its details, which is what closing a panel means everywhere else.
@@ -323,10 +301,15 @@ export function HousingDashboard() {
     setUrlState({ metric, zip: selectedZip?.zipCode });
   }, [selectedZip, selectedMetric, setUrlState]);
 
+  const handleMetricMenuOpen = useCallback(() => {
+    if (manifestRef.current) prefetchPaints(manifestRef.current);
+  }, []);
+
   const handleAutoScaleChange = useCallback((enabled: boolean) => {
+    startDetails();
     setAutoScale(enabled);
     track("auto_scale_toggle", { enabled });
-  }, []);
+  }, [startDetails]);
 
   const autoScaleRef = useRef(autoScale);
   useEffect(() => { autoScaleRef.current = autoScale; }, [autoScale]);
@@ -334,9 +317,9 @@ export function HousingDashboard() {
   // A navigation may arrive before the snapshot. Restore its ZIP once details exist.
   useEffect(() => {
     const initialZip = navigationState.zip;
-    if (!initialLoadRef.current && store) {
+    if (!initialLoadRef.current && core) {
       initialLoadRef.current = true;
-      const row = initialZip && /^\d{1,5}$/.test(initialZip) ? store.get(initialZip) : null;
+      const row = initialZip && /^\d{1,5}$/.test(initialZip) ? core.get(initialZip) : null;
       if (row) {
         track("zip_select", { state: row.state ?? undefined, metro: row.metro ?? undefined, method: "link" });
         setSelectedZip(row);
@@ -357,19 +340,19 @@ export function HousingDashboard() {
         if (initialZip) setUrlState({ zip: undefined });
       }
     }
-  }, [store, navigationState, setUrlState]);
+  }, [core, navigationState, setUrlState]);
 
   // Viewport rows from real polygon bounds; a flat scan (~0.1 ms), no index.
   const recomputeVisible = useCallback((
     loaded: () => readonly string[], bounds: maplibregl.LngLatBounds | null,
   ) => {
-    if (!autoScaleRef.current || !store || !bounds) {
+    if (!autoScaleRef.current || !core || !bounds) {
       setVisibleRows(null);
       return;
     }
     // `loaded()` queries every loaded tile, so only the auto-scale path calls it.
-    setVisibleRows(visibleZipRows(loaded(), store, bounds));
-  }, [store]);
+    setVisibleRows(visibleZipRows(loaded(), core, bounds));
+  }, [core]);
 
   const handleMapMove = useCallback((
     loaded: () => readonly string[],
@@ -402,37 +385,38 @@ export function HousingDashboard() {
     hasUserInteractedRef.current = true;
   }, []);
 
+  const refreshVisible = useCallback(() => {
+    if (!autoScaleRef.current) return;
+    const loaded = lastLoadedRef.current;
+    const bounds = lastBoundsRef.current;
+    if (loaded && bounds) recomputeVisible(loaded, bounds);
+  }, [recomputeVisible]);
+
   // Toggling on re-reads the last move's tiles and bounds instead of waiting for a pan.
   useEffect(() => {
     if (!autoScale) {
       setVisibleRows(null);
       return;
     }
-    const loaded = lastLoadedRef.current;
-    const bounds = lastBoundsRef.current;
-    if (loaded && bounds) recomputeVisible(loaded, bounds);
-  }, [autoScale, selectedMetric, recomputeVisible]);
+    refreshVisible();
+  }, [autoScale, selectedMetric, refreshVisible]);
 
   // EXACTLY ONE class authority is live at a time. Constructing a source bumps
   // its epoch; the painter sees a new epoch and rewrites the full ZIP set, so the
   // two modes can never overlap or leave stale colours behind.
-  const classSource: ClassSource | null = useMemo(() => {
+  const nationalSource = useMemo(() => {
     // Keep existing colors and hide legend values until the requested table arrives.
     if (!paint || paint.metric !== selectedMetric) return null;
-    const spec = manifest?.classing?.[selectedMetric];
-    const breaks = spec?.breaks;
-
-    if (autoScale && store && visibleRows && visibleRows.length > 0) {
-      // The scheme and the break gate travel with the breaks. Auto-scale re-cuts
-      // the pipeline's own scheme on a smaller sample; it never picks its own.
-      return new ViewportClassSource(store, paint, selectedMetric, visibleRows, spec ?? {});
-    }
-    // The paint table can answer for every ZIP it has a byte for, which is the
-    // full national set — it does not need the snapshot to have arrived.
     return new PaintTableSource(
-      paint, breaks, store ? store.zips : paint.zips(), selectedMetric,
+      paint, manifest?.classing?.[selectedMetric]?.breaks, core?.zips ?? paint.zips(), selectedMetric,
     );
-  }, [paint, manifest, store, selectedMetric, autoScale, visibleRows]);
+  }, [paint, manifest, core, selectedMetric]);
+  const classSource: ClassSource | null = useMemo(() => {
+    if (nationalSource && paint && autoScale && store?.hasMetricPack(selectedMetric) && visibleRows?.length) {
+      return new ViewportClassSource(store, paint, selectedMetric, visibleRows, manifest?.classing?.[selectedMetric] ?? {});
+    }
+    return nationalSource;
+  }, [nationalSource, paint, manifest, store, selectedMetric, autoScale, visibleRows]);
 
   // Only a failure of BOTH paths is fatal. A dead snapshot with a live paint
   // table still shows the map.
@@ -470,14 +454,17 @@ export function HousingDashboard() {
           zhvi_period_end: manifest?.zhvi.period_end ?? null }}
         selectedMetric={selectedMetric}
         onMetricChange={handleMetricChange}
+        onMetricMenuOpen={handleMetricMenuOpen}
         onSearch={handleSearch}
+        onSearchSubmit={startDetails}
         metros={metroIndex?.names}
         onMetroSearch={handleMetroSearch}
         // Sheet open still needs metric + search; only export owns the screen.
         hideMobileControls={isMobile && isExportMode}
       >
         <MapExport
-          store={store}
+          store={complete ? store : null}
+          onOpen={startDetails}
           selectedMetric={selectedMetric}
           // Published national breaks, not the viewport cut, so exports are comparable.
           breaks={manifest?.classing?.[selectedMetric]?.breaks ?? null}
@@ -497,7 +484,7 @@ export function HousingDashboard() {
       )}
       {detailsError && (
         <div role="alert" className="bg-amber-50 px-3 py-2 text-sm text-amber-950">
-          ZIP details could not load. Search and export are unavailable.
+          ZIP details could not load.
           <button className="ml-2 underline" onClick={() => setDetailsAttempt(n => n + 1)}>Retry details</button>
           <button className="ml-2 underline" onClick={() => window.location.reload()}>Reload release</button>
         </div>
@@ -550,10 +537,14 @@ export function HousingDashboard() {
               searchTrigger={searchTrigger}
               metroHighlight={metroHighlight}
               store={store}
+              coreStore={core}
+              onFullColour={startDetails}
+              onMapClick={startDetails}
               isLoading={isLoading}
               loadingProgress={progress}
               classSource={classSource}
               onMapMove={handleMapMove}
+              onZipTilesLoaded={refreshVisible}
               onUserInteraction={handleUserInteraction}
               showLisa={showLisa}
               initialCenter={initialUrlState.lng !== undefined && initialUrlState.lat !== undefined ? [initialUrlState.lng, initialUrlState.lat] : undefined}
@@ -576,7 +567,7 @@ export function HousingDashboard() {
                 autoScale={autoScale}
                 onAutoScaleChange={handleAutoScaleChange}
                 showLisa={showLisa}
-                onShowLisaChange={store ? setShowLisa : undefined}
+                onShowLisaChange={core ? setShowLisa : undefined}
                 reliability={manifest ? {
                   rankableShare: manifest.noise.rankable_zips / manifest.noise.reporting_zips,
                   impliedN: manifest.noise.rankable_n_implied,

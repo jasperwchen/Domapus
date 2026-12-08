@@ -1,6 +1,5 @@
 // Load AND interaction benchmark: N runs under pinned CPU/network, reported as
-// median + p95. Metrics are browser-native only, so this runs against any build
-// including historical commits that cannot be instrumented.
+// median + p95. Valid runs need the app's ZIP colour and store-ready marks.
 //
 // THE METRIC SET IS FIXED AND VERSIONED. Metrics used to be added here whenever
 // one became interesting, and the result files simply gained keys — which is why
@@ -10,7 +9,8 @@
 //   - every key in METRIC_KEYS and every id in SCENARIO_IDS is emitted on every
 //     run, as `null` where the build or browser cannot supply it. A null and a
 //     zero are different claims;
-//   - adding, removing or redefining one bumps SCHEMA_VERSION;
+//   - removing or redefining a metric bumps SCHEMA_VERSION. Added timings are
+//     compared when both results have them;
 //   - `compare.mjs` refuses to compare across a bump rather than lining up two
 //     partially-overlapping sets and calling the difference a regression.
 //
@@ -37,10 +37,13 @@ import { join } from "node:path";
 import { COLLECTOR } from "./collector.mjs";
 import { runScenarios, SCENARIO_IDS, SCHEMA_VERSION } from "./scenarios.mjs";
 
+const MAP_TIMINGS = ["firstZipColour", "allZipColour", "hoverReady"];
+
 // Every scalar the report carries, always present. Grouped by what they answer.
 const METRIC_KEYS = [
   // Does it load, and how fast does something appear
   "ttfb", "fcp", "lcp", "cls", "domContentLoaded", "loadEvent", "wallMs",
+  ...MAP_TIMINGS,
   // Is the main thread blocked while it does
   "tbt", "maxLongTask", "longTaskCount", "loafCount", "loafBlockingMs",
   // How much came down, and how much of it had to
@@ -61,11 +64,8 @@ const METRIC_KEYS = [
 // Unpinned, tile traffic swamps every other signal and runs are not comparable.
 const PINNED_VIEW = "lat=39.5&lng=-98.35&zoom=4&metric=zhvi";
 
-// The artifacts that gate first colour. Measured, not timed: paint detection here
-// runs after a resource-stability loop, so by the time the map is known to have
-// painted everything has already downloaded and there is nothing left to attribute.
-// The claim being tracked is "how many bytes must land before a ZIP can be
-// coloured", and that is a property of WHICH FILE GATES THE PAINT, not a race.
+// The artifacts that gate first colour. This counts whole files by name, so it
+// measures the data the paint path needs even if other downloads finish first.
 //
 // THE SET CHANGES WHEN THE ARCHITECTURE DOES, and that is the metric working
 // rather than the metric cheating. Before Phase 4 the whole 2.5 MB snapshot had to
@@ -170,13 +170,15 @@ async function measureOnce(browser) {
   await page.goto(target, { waitUntil: "load", timeout: 180_000 });
 
   try {
-    await page.waitForLoadState("networkidle", { timeout: 180_000 });
+    await page.waitForFunction(() =>
+      performance.getEntriesByName("map:allZipColour", "mark").length > 0 &&
+      performance.getEntriesByName("data:storeReady", "mark").length > 0,
+    undefined, { timeout: 180_000 });
   } catch {
-    /* some builds keep a connection open; fall through */
+    /* Missing marks are recorded below. */
   }
 
-  // networkidle is not enough: the full dataset is deferred behind
-  // requestIdleCallback, so it starts after the network first goes quiet.
+  // Let background requests settle so the transfer totals include them.
   {
     let last = -1, stable = 0;
     for (let i = 0; i < 90 && stable < 3; i++) {
@@ -186,21 +188,6 @@ async function measureOnce(browser) {
       await page.waitForTimeout(1000);
     }
   }
-  // Screenshot, not gl.readPixels: MapLibre omits preserveDrawingBuffer, so
-  // readPixels reads back cleared after compositing.
-  const painted = await (async () => {
-    for (let attempt = 0; attempt < 40; attempt++) {
-      const shot = await page.screenshot({
-        clip: { x: vw / 2 - 60, y: vh / 2 - 60, width: 120, height: 120 },
-        type: "png",
-      });
-      // PNG size is a cheap proxy for pixel variety; a blank crop compresses to nothing.
-      if (shot.length > 2000) return true;
-      await page.waitForTimeout(250);
-    }
-    return false;
-  })();
-
   const wallMs = Date.now() - t0;
 
   const metrics = await page.evaluate(() => {
@@ -213,11 +200,15 @@ async function measureOnce(browser) {
 
     const marks = {};
     for (const m of performance.getEntriesByType("measure")) marks[m.name] = m.duration;
+    const markTime = (name) => performance.getEntriesByName(name, "mark")[0]?.startTime ?? null;
 
     return {
       ttfb: nav.responseStart || null,
       fcp: b.fcp,
       lcp: b.lcp,
+      firstZipColour: markTime("map:firstZipColour"),
+      allZipColour: markTime("map:allZipColour"),
+      hoverReady: markTime("data:storeReady"),
       cls: b.cls,
       tbt,
       maxLongTask,
@@ -233,6 +224,7 @@ async function measureOnce(browser) {
       pinnedViewApplied: location.search.includes("zoom="),
     };
   });
+  const painted = metrics.allZipColour !== null;
 
   const byKind = {};
   let transferTotal = 0;
@@ -340,6 +332,7 @@ async function measureOnce(browser) {
 const browser = await chromium.launch({ channel, headless: !headed });
 const renderer = channel || headed ? await webglRenderer(browser) : null;
 const samples = [];
+const formatMs = (value) => value == null ? "n/a" : `${Math.round(value)} ms`;
 console.log(`\n${label}  ${target}`);
 console.log(`net=${netName} cpu=${cpuRate}x viewport=${vw}x${vh} runs=${runs} (+1 discarded warm-up)\n`);
 if (renderer) console.log(`renderer ${renderer}${headed ? " (headed)" : ""}\n`);
@@ -352,7 +345,9 @@ for (let i = 0; i <= runs; i++) {
   }
   samples.push(s);
   console.log(
-    `  run ${String(i).padStart(2)}  LCP ${Math.round(s.lcp)}ms  TBT ${Math.round(s.tbt)}ms  ` +
+    `  run ${String(i).padStart(2)}  LCP ${formatMs(s.lcp)}  ` +
+      MAP_TIMINGS.map((k) => `${k} ${formatMs(s[k])}  `).join("") +
+      `TBT ${Math.round(s.tbt)}ms  ` +
       `transfer ${(s.transferTotal / 1048576).toFixed(2)}MB  ${s.painted ? "" : "[MAP NEVER PAINTED] "}` +
       `${s.pinnedViewApplied ? "" : "[VIEW NOT PINNED]"}`
   );
@@ -387,9 +382,9 @@ const markNames = new Set(samples.flatMap((s) => Object.keys(s.marks)));
 summary.marks = {};
 for (const m of markNames) summary.marks[m] = stats(samples.map((s) => s.marks[m]).filter(Boolean));
 
-const dataBytes = (summary.byKind["data-json"]?.median || 0) + (summary.byKind["data-geojson"]?.median || 0);
 const paintedAll = samples.every((s) => s.painted);
-const valid = paintedAll && dataBytes > 100_000;
+const hoverReadyAll = samples.every((s) => s.hoverReady !== null);
+const valid = paintedAll && hoverReadyAll;
 
 const result = {
   schemaVersion: SCHEMA_VERSION,
@@ -398,16 +393,16 @@ const result = {
   gitSha: gitSha(),
   valid,
   invalidReason: valid ? null
-    : !paintedAll ? "map never painted — build is broken or non-functional at this commit"
-    : "no housing data loaded — this build fetched no zip-data/geojson, so its timings are not comparable",
+    : !paintedAll ? "map:allZipColour was missing in at least one run"
+    : "data:storeReady was missing in at least one run",
   conditions: {
     net: netName, cpu: cpuRate, viewport: `${vw}x${vh}`, runs, pinned: pin,
     // Only when set, so default runs still compare against older results.
     ...(renderer !== null && { channel: channel ?? null, headed, renderer }),
   },
   warnings: [
-    samples.some((s) => !s.painted) && "map did not paint in at least one run",
-    dataBytes <= 100_000 && "no housing data was fetched — timings measure a shell, not the app",
+    !paintedAll && "map did not report full ZIP colour in at least one run",
+    !hoverReadyAll && "hover did not become ready in at least one run",
     samples.some((s) => !s.pinnedViewApplied) && "view pinning did not apply — tile transfer may vary",
     !markNames.size && "no performance.measure marks — build is uninstrumented (expected for historical builds)",
     skipScenarios && "--no-interaction: every scenario is null in this result",
@@ -427,6 +422,10 @@ const out = join(outDir, `${label}.json`);
 await writeFile(out, JSON.stringify(result, null, 2));
 
 console.log(`\n  LCP            ${Math.round(summary.lcp.median)} ms   (p95 ${Math.round(summary.lcp.p95)})`);
+for (const k of MAP_TIMINGS) {
+  const timing = summary[k];
+  console.log(`  ${k.padEnd(15)}${formatMs(timing?.median)}   (p95 ${formatMs(timing?.p95)})`);
+}
 console.log(`  TBT            ${Math.round(summary.tbt.median)} ms   (p95 ${Math.round(summary.tbt.p95)})`);
 console.log(`  max long task  ${Math.round(summary.maxLongTask.median)} ms`);
 console.log(`  transfer       ${(summary.transferTotal.median / 1048576).toFixed(2)} MB`);

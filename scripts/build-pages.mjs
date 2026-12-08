@@ -471,6 +471,7 @@ ${body}
 export function methodologyShell(indexHtml, base) {
   const url = `${SITE_ORIGIN}${base}methodology/`;
   return indexHtml
+    .replace(/^[ \t]*<link [^>]*\bdata-map-preload\b[^>]*>\r?\n/gm, "")
     .replace(/<title>[^<]*<\/title>/, "<title>Methodology | Domapus</title>")
     .replace(/(<link rel="canonical" href=")[^"]*(")/, `$1${url}$2`)
     .replace(/(<meta property="og:url" content=")[^"]*(")/, `$1${url}$2`);

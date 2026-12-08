@@ -168,7 +168,9 @@ interface TopBarProps {
   dates?: DataDates;
   selectedMetric: MetricType;
   onMetricChange: (metric: MetricType) => void;
+  onMetricMenuOpen?: () => void;
   onSearch: (zipCode: string, trigger: number) => void;
+  onSearchSubmit?: () => void;
   metros?: readonly string[];
   onMetroSearch?: (metro: string | null) => void;
   hideMobileControls?: boolean;
@@ -178,7 +180,9 @@ interface TopBarProps {
 export function TopBar({
   selectedMetric,
   onMetricChange,
+  onMetricMenuOpen,
   onSearch,
+  onSearchSubmit,
   metros,
   onMetroSearch,
   hideMobileControls = false,
@@ -221,13 +225,13 @@ export function TopBar({
     <>
       <TopBarShell
         center={!isMobile ? (
-          <MetricSelector selectedMetric={selectedMetric} onMetricChange={onMetricChange} />
+          <MetricSelector selectedMetric={selectedMetric} onMetricChange={onMetricChange} onOpen={onMetricMenuOpen} />
         ) : undefined}
         actions={
           <>
             {!isMobile && (
               <div className="w-full max-w-[260px] min-w-[104px] flex-shrink">
-                <SearchBox onSearch={onSearch} metros={metros} onMetroSearch={onMetroSearch} />
+                <SearchBox onSearch={onSearch} onSearchSubmit={onSearchSubmit} metros={metros} onMetroSearch={onMetroSearch} />
               </div>
             )}
             {/* The only date on screen until a ZIP is opened, so it stays down to xl, where it still leaves the search box its width. */}
@@ -264,8 +268,8 @@ export function TopBar({
           style={{ bottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
         >
           <div className="space-y-2.5">
-            <MetricSelector selectedMetric={selectedMetric} onMetricChange={onMetricChange} />
-            <SearchBox onSearch={onSearch} metros={metros} onMetroSearch={onMetroSearch} dropUp />
+            <MetricSelector selectedMetric={selectedMetric} onMetricChange={onMetricChange} onOpen={onMetricMenuOpen} />
+            <SearchBox onSearch={onSearch} onSearchSubmit={onSearchSubmit} metros={metros} onMetroSearch={onMetroSearch} dropUp />
           </div>
         </div>
       )}

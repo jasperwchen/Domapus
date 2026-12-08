@@ -1,7 +1,7 @@
 import type * as maplibregl from "maplibre-gl";
 import { CHOROPLETH_COLORS, NO_DATA_COLOR } from "./choropleth";
 import type { ClassSource } from "./class-source";
-import { count, mark, measure } from "./perf";
+import { count, mark, markOnce, measure } from "./perf";
 
 const SOURCE = "zips";
 const SOURCE_LAYER = "us_zip_codes";
@@ -67,27 +67,50 @@ export function outlierColorExpression(): unknown[] {
 export class ChoroplethPainter {
   private epochApplied = -1;
   private cursor = 0;
+  private staleZips: string[] = [];
   private frame: number | null = null;
   private src: ClassSource | null = null;
   private writes = 0;
   private skipped = 0;
   private onPainted: (() => void) | undefined;
   private afterRender: (() => void) | null = null;
+  private hasZipTile = false;
   /**
    * Last class written per ZIP, so an unchanged ZIP costs nothing. Opacity no longer
    * carries reliability, so the cache keys on `k` alone. Clear on any future style reload.
    */
   private lastWritten = new Map<string, number>();
 
-  constructor(private readonly map: maplibregl.Map) {}
+  constructor(private readonly map: maplibregl.Map) {
+    map.on("sourcedata", this.onSourceData);
+    map.on("render", this.markFirstColour);
+  }
+
+  private onSourceData = (event: maplibregl.MapSourceDataEvent): void => {
+    // TileJSON can report the source loaded before any tile is ready to render.
+    if (event.sourceId === SOURCE && event.tile?.state === "loaded") this.hasZipTile = true;
+  };
+
+  private markFirstColour = (): void => {
+    // State written before a tile loads is applied when it loads, so the first render with
+    // both is the first coloured ZIP. queryRenderedFeatures here cost a full scan per frame.
+    if (!this.lastWritten.size || !this.hasZipTile || !this.map.getLayer(FILL)) return;
+    markOnce("map:firstZipColour");
+    this.stopTrackingFirstColour();
+  };
+
+  private stopTrackingFirstColour(): void {
+    this.map.off("sourcedata", this.onSourceData);
+    this.map.off("render", this.markFirstColour);
+  }
 
   schedule(src: ClassSource, onPainted?: () => void): void {
     if (this.afterRender) this.map.off("render", this.afterRender);
     this.afterRender = null;
     this.onPainted = onPainted;
     // Already fully applied, and nothing has changed.
-    if (this.src === src && src.epoch === this.epochApplied && this.cursor >= src.zips.length) {
-      this.awaitRender(src);
+    if (this.src === src && src.epoch === this.epochApplied && this.cursor >= src.zips.length + this.staleZips.length) {
+      this.awaitRender();
       return;
     }
     this.src = src;
@@ -96,27 +119,40 @@ export class ChoroplethPainter {
       this.cursor = 0;
       this.writes = 0;
       this.skipped = 0;
+      this.staleZips = [];
       mark("map:applyChoropleth:start");
+      // Before the snapshot arrives, a paint table lists only ZIPs with data for its metric.
+      if (this.lastWritten.size > 0) {
+        const currentZips = new Set(src.zips);
+        for (const [zip, k] of this.lastWritten) {
+          if (k !== -1 && !currentZips.has(zip)) this.staleZips.push(zip);
+        }
+      }
     }
     if (this.frame === null) this.frame = requestAnimationFrame(() => this.pump());
   }
 
   dispose(): void {
+    this.stopTrackingFirstColour();
     if (this.afterRender) this.map.off("render", this.afterRender);
     this.afterRender = null;
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
     this.src = null;
+    this.staleZips = [];
     this.lastWritten.clear();
   }
 
-  private awaitRender(src: ClassSource): void {
+  private awaitRender(): void {
     if (!this.onPainted) return;
     const callback = this.onPainted;
     const done = () => {
+      if (this.afterRender !== done) return;
+      if (!this.map.getSource(SOURCE) || !this.map.isSourceLoaded(SOURCE)) return;
       this.map.off("render", done);
-      if (this.afterRender === done) this.afterRender = null;
-      if (this.src === src) callback();
+      this.afterRender = null;
+      markOnce("map:allZipColour");
+      callback();
     };
     this.afterRender = done;
     this.map.on("render", done);
@@ -128,16 +164,18 @@ export class ChoroplethPainter {
     const map = this.map;
     const src = this.src;
     if (!src) return;
-    if (!map.getLayer(FILL) || !map.isStyleLoaded() || !map.getSource(SOURCE)) {
+    if (!map.getLayer(FILL) || !map.getSource(SOURCE)) {
       this.frame = requestAnimationFrame(() => this.pump());
       return;
     }
 
     const zips = src.zips;
-    const end = Math.min(this.cursor + CHUNK, zips.length);
+    const total = zips.length + this.staleZips.length;
+    const end = Math.min(this.cursor + CHUNK, total);
     for (let i = this.cursor; i < end; i++) {
-      const zip = zips[i];
-      const k = src.classOf(zip);
+      const current = i < zips.length;
+      const zip = current ? zips[i] : this.staleZips[i - zips.length];
+      const k = current ? src.classOf(zip) : -1;
       if (this.lastWritten.get(zip) === k) {
         this.skipped++;
         continue;
@@ -148,7 +186,7 @@ export class ChoroplethPainter {
     }
     this.cursor = end;
 
-    if (this.cursor < zips.length) {
+    if (this.cursor < total) {
       this.frame = requestAnimationFrame(() => this.pump());
       return;
     }
@@ -158,7 +196,7 @@ export class ChoroplethPainter {
       skipped: this.skipped,
       epoch: this.epochApplied,
     });
-    this.awaitRender(src);
+    this.awaitRender();
   }
 }
 
@@ -174,9 +212,7 @@ export function countZipPaintRewrites(map: maplibregl.Map): void {
   }) as typeof map.setPaintProperty;
 }
 
-/** ZIPs on loaded tiles: the scope for painting (tighter leaves tile edges unpainted), not
- *  for auto-scale sampling. Returns empty until the `zips` source exists: this runs from the
- *  map's `load` handler, and a throw there leaves the map blank with no error. */
+/** ZIPs on loaded tiles, filtered by polygon bounds by the auto-scale caller. */
 export function loadedZips(map: maplibregl.Map): string[] {
   if (!map.getSource(SOURCE)) return [];
   const feats = map.querySourceFeatures(SOURCE, { sourceLayer: SOURCE_LAYER });

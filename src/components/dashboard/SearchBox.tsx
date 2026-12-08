@@ -9,6 +9,7 @@ import { track } from "@/lib/analytics";
 
 interface SearchBoxProps {
   onSearch: (zipCode: string, trigger: number) => void;
+  onSearchSubmit?: () => void;
   /** Metro names, biggest first. Empty until the snapshot lands; ZIP search still works. */
   metros?: readonly string[];
   /** A metro picked, or null when the box is emptied (clears the outline). */
@@ -17,7 +18,7 @@ interface SearchBoxProps {
   dropUp?: boolean;
 }
 
-export function SearchBox({ onSearch, metros = [], onMetroSearch, dropUp = false }: SearchBoxProps) {
+export function SearchBox({ onSearch, onSearchSubmit, metros, onMetroSearch, dropUp = false }: SearchBoxProps) {
   const [searchValue, setSearchValue] = useState("");
   const [searchTrigger, setSearchTrigger] = useState(0);
   const [open, setOpen] = useState(false);
@@ -26,7 +27,7 @@ export function SearchBox({ onSearch, metros = [], onMetroSearch, dropUp = false
 
   const isZip = /^\d*$/.test(searchValue.trim());
   const suggestions = useMemo(
-    () => (isZip ? [] : matchMetros(metros, searchValue)),
+    () => (isZip ? [] : matchMetros(metros ?? [], searchValue)),
     [isZip, metros, searchValue],
   );
   const listOpen = open && suggestions.length > 0;
@@ -57,8 +58,13 @@ export function SearchBox({ onSearch, metros = [], onMetroSearch, dropUp = false
   const handleSubmit = useCallback((e: React.FormEvent) => {
     e.preventDefault();
     const value = searchValue.trim();
+    onSearchSubmit?.();
     if (!value) return;
     if (!isZip) {
+      if (onSearchSubmit && !metros) {
+        toast({ title: "Still loading ZIP details" });
+        return;
+      }
       if (suggestions.length > 0) pickMetro(suggestions[Math.min(active, suggestions.length - 1)]);
       else {
         toast({ title: `No metro matches "${value}"`, description: "Try a city name, or a 5-digit ZIP code." });
@@ -73,7 +79,7 @@ export function SearchBox({ onSearch, metros = [], onMetroSearch, dropUp = false
     setSearchTrigger(newTrigger);
     // "501" means 00501: ZIPs are strings to prevent losing 0s.
     onSearch(value.padStart(5, "0"), newTrigger);
-  }, [searchValue, isZip, suggestions, active, pickMetro, onMetroSearch, searchTrigger, onSearch]);
+  }, [searchValue, isZip, suggestions, active, pickMetro, onMetroSearch, searchTrigger, onSearch, onSearchSubmit, metros]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") { setOpen(false); return; }

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { MetricSkeleton } from "./MetricSkeleton";
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Search, X, MousePointerClick } from 'lucide-react';
@@ -24,6 +25,9 @@ export function ZipComparison({
   const isMobile = useIsMobile();
   const [searchZip, setSearchZip] = useState('');
   const [error, setError] = useState('');
+
+  const current = store?.get(currentZip.zipCode) ?? currentZip;
+  const comparison = compareZip && (store?.get(compareZip.zipCode) ?? compareZip);
 
   const handleSearch = () => {
     const q = searchZip.trim();
@@ -69,7 +73,7 @@ export function ZipComparison({
 
       {error && <p className="text-xs text-rose-600">{error}</p>}
 
-      {!compareZip ? (
+      {!comparison ? (
         <div className="rounded-lg border border-dashed border-border px-4 py-8 text-center">
           <p className="text-sm font-medium text-foreground">
             Comparing from {currentZip.zipCode}
@@ -87,8 +91,8 @@ export function ZipComparison({
             </div>
             <span className="text-[11px] font-medium text-muted-foreground">vs</span>
             <div className="flex-1 min-w-0 text-right">
-              <p className="text-sm font-semibold tabular-nums text-foreground">{compareZip.zipCode}</p>
-              <p className="truncate text-[11px] text-muted-foreground">{compareZip.city || 'n/a'}</p>
+              <p className="text-sm font-semibold tabular-nums text-foreground">{comparison.zipCode}</p>
+              <p className="truncate text-[11px] text-muted-foreground">{comparison.city || 'n/a'}</p>
             </div>
             <Button
               variant="ghost"
@@ -102,7 +106,8 @@ export function ZipComparison({
           </div>
 
           {METRIC_GROUPS.map((group) => (
-            <Group key={group.id} label={group.label} keys={group.keys} a={currentZip} b={compareZip} />
+            <Group key={group.id} label={group.label} keys={group.keys}
+              a={current} b={comparison} />
           ))}
         </>
       )}
@@ -124,10 +129,10 @@ function Group({
     .filter(Boolean)
     .map((m) => ({
       m,
-      av: a[m.key as keyof ZipData] as number | null,
-      bv: b[m.key as keyof ZipData] as number | null,
+      av: a[m.key as keyof ZipData] as number | null | undefined,
+      bv: b[m.key as keyof ZipData] as number | null | undefined,
     }))
-    .filter(({ av, bv }) => Number.isFinite(av as number) || Number.isFinite(bv as number));
+    .filter(({ av, bv }) => av === undefined || bv === undefined || Number.isFinite(av) || Number.isFinite(bv));
 
   if (!rows.length) return null;
 
@@ -138,7 +143,7 @@ function Group({
       </h4>
       <div className="rounded-lg border border-border bg-card divide-y divide-border/60">
         {rows.map(({ m, av, bv }) => {
-          const rel = relative(av, bv, m.format as FormatType);
+          const rel = relative(av ?? null, bv ?? null, m.format as FormatType);
           const noise = rel.dir !== 0 ? differenceNoise(a, b, m.key as string) : null;
           return (
             <div key={m.key as string} className="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-3 py-2">
@@ -160,7 +165,7 @@ function Group({
                 title={noise !== null ? noiseNote(noise) : undefined}
               >
                 {rel.dir !== 0 && <TrendTriangle up={rel.dir > 0} />}
-                {rel.text}
+                {av === undefined || bv === undefined ? <MetricSkeleton /> : rel.text}
                 {noise !== null && <span className="sr-only">, {noiseNote(noise)}</span>}
               </span>
             </div>
@@ -175,7 +180,7 @@ function Group({
 function Value({
   v, format, higher,
 }: {
-  v: number | null;
+  v: number | null | undefined;
   format: FormatType;
   higher: boolean;
 }) {
@@ -187,7 +192,7 @@ function Value({
         </span>
       )}
       <span className="text-xs font-semibold tabular-nums text-foreground">
-        {formatMetricValue(v, format)}
+        {v === undefined ? <MetricSkeleton /> : formatMetricValue(v, format)}
       </span>
     </span>
   );

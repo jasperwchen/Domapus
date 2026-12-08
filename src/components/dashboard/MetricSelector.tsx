@@ -13,9 +13,10 @@ export const PAINTED_LABELS: Record<string, string> = Object.fromEntries(
 interface MetricSelectorProps {
   selectedMetric: MetricType;
   onMetricChange: (metric: MetricType) => void;
+  onOpen?: () => void;
 }
 
-export function MetricSelector({ selectedMetric, onMetricChange }: MetricSelectorProps) {
+export function MetricSelector({ selectedMetric, onMetricChange, onOpen }: MetricSelectorProps) {
   const handleMetricChange = (metric: string) => {
     onMetricChange(metric as MetricType);
   };
@@ -25,7 +26,9 @@ export function MetricSelector({ selectedMetric, onMetricChange }: MetricSelecto
       <label className="text-xs font-medium text-dashboard-text-secondary whitespace-nowrap hidden 2xl:block">
         Metric:
       </label>
-      <Select value={selectedMetric} onValueChange={handleMetricChange}>
+      <Select value={selectedMetric} onValueChange={handleMetricChange} onOpenChange={(open) => {
+        if (open) onOpen?.();
+      }}>
         <SelectTrigger
           // Full width on the mobile row; fixed in the desktop header, which is crowded.
           className="w-full md:w-36 lg:w-48 h-9 text-sm px-3 justify-between shrink-0"

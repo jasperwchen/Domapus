@@ -1,13 +1,33 @@
 // PMTiles Protocol handler for MapLibre GL
-import { Protocol } from 'pmtiles';
+import { FetchSource, PMTiles, Protocol, type RangeResponse } from 'pmtiles';
 import { addProtocol } from 'maplibre-gl';
 import type { AddProtocolAction, GetResourceResponse, AddProtocolResponseData } from 'maplibre-gl';
 import { trackError } from './analytics';
+import { dataUrl } from './data-url';
 
 let protocolAdded = false;
 
 /** How long a finished tile stays shareable, for a second source that asks a little later. */
 const KEEP_MS = 5_000;
+
+export class HeaderPrefixSource extends FetchSource {
+  private prefix?: RangeResponse;
+
+  async getBytes(offset: number, length: number, signal?: AbortSignal, etag?: string): Promise<RangeResponse> {
+    if (offset === 0 && length === 16_384) {
+      this.prefix = undefined;
+      this.prefix = await super.getBytes(offset, length, signal, etag);
+      return this.prefix;
+    }
+    // PMTiles caches the root itself. The first leaf (bytes 906-9906) is also in the header response.
+    const end = offset + length;
+    if (this.prefix && this.prefix.etag === etag && end <= this.prefix.data.byteLength) {
+      signal?.throwIfAborted();
+      return { ...this.prefix, data: this.prefix.data.slice(offset, end) };
+    }
+    return super.getBytes(offset, length, signal, etag);
+  }
+}
 
 /**
  * One fetch per tile URL however many sources ask for it. The map reads the ZIP tileset
@@ -59,6 +79,7 @@ export function addPMTilesProtocol() {
 
   try {
     const protocol = new Protocol();
+    protocol.add(new PMTiles(new HeaderPrefixSource(dataUrl("us_zip_codes.pmtiles"))));
     addProtocol('pmtiles', shareTileFetches(protocol.tile));
     protocolAdded = true;
   } catch (err) {
