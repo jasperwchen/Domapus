@@ -16,7 +16,11 @@ def test_local_input_survives_matching_probes(tmp_path, monkeypatch, local):
     monkeypatch.setattr(driver, "BUILD", tmp_path / "build")
     monkeypatch.setattr(driver.sources, "probe", lambda *a: {})
     monkeypatch.setattr(driver.sources, "fingerprint", lambda *a: "same")
-    monkeypatch.setattr(driver, "_live_fingerprints", lambda: {"redfin": "same", "zhvi": "same"})
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"fingerprints": {"redfin": "same", "zhvi": "same"}}), encoding="utf-8",
+    )
+    monkeypatch.setattr(driver, "LIVE_MANIFEST", manifest)
     monkeypatch.setattr(driver.sources, "probe_header", lambda *a: [])
     monkeypatch.setattr(driver.units, "resolve", lambda *a: Mock(aliased={}, missing_yoy=[]))
     monkeypatch.setattr(driver.sources, "download", lambda url, dest, *a, **kw: dest.write_bytes(b"csv"))

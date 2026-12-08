@@ -56,7 +56,29 @@ jobs:
         python-version-file: .python-version
         cache: pip
 
+    - name: Install probe dependencies
+      run: |
+        REQUESTS_PIN=$(grep '^requests==' requirements.txt)
+        pip install --only-binary=:all: "$REQUESTS_PIN"
+
+    - name: Probe upstream
+      env:
+        FORCE_REBUILD: ${{ inputs.force_rebuild }}
+      run: python -u -m pipeline.probe
+
+    - name: Did upstream change?
+      id: upstream
+      run: |
+        set -euo pipefail
+        UNCHANGED=$(jq -r '.unchanged // false' build/s0_probe_report.json 2>/dev/null || echo false)
+        echo "unchanged=$UNCHANGED" >> "$GITHUB_OUTPUT"
+        if [ "$UNCHANGED" = "true" ]; then
+          echo "Upstream fingerprint is unchanged. Nothing was downloaded or built."
+          echo "Re-run with force_rebuild if a pipeline change needs to reach the site."
+        fi
+
     - name: Install dependencies
+      if: steps.upstream.outputs.unchanged != 'true'
       run: |
         python -m pip install --upgrade pip
         # --only-binary=:all: — see the identical note in ci.yml. A pin without a
@@ -65,6 +87,8 @@ jobs:
         pip install --only-binary=:all: -r requirements.txt
 
     - name: Run Data Update Pipeline
+      id: pipeline
+      if: steps.upstream.outputs.unchanged != 'true'
       # Writes build/ only. Nothing in pipeline/ touches public/data/ — the old
       # script opened public/data/zip-data.json at the end of main(), so any run
       # that passed its weak validators overwrote the last known-good published
@@ -87,24 +111,12 @@ jobs:
           ARGS+=(--force)
         fi
         python -u -m pipeline "${ARGS[@]}"
-
-    - name: Did upstream change?
-      id: upstream
-      # S0 exits 0 without downloading when the upstream fingerprint matches the
-      # live manifest. That is a SUCCESS, not a failure — but it writes no
-      # build/manifest.json, so every step after this one used to fail on a
-      # missing file and the run went red for doing exactly the right thing.
-      run: |
-        set -euo pipefail
-        UNCHANGED=$(jq -r '.unchanged // false' build/s0_probe_report.json 2>/dev/null || echo false)
-        echo "unchanged=$UNCHANGED" >> "$GITHUB_OUTPUT"
-        if [ "$UNCHANGED" = "true" ]; then
-          echo "Upstream fingerprint is unchanged. Nothing was downloaded or built."
-          echo "Re-run with force_rebuild if a pipeline change needs to reach the site."
-        fi
+        # The second probe can match the manifest if upstream changed between probes.
+        BUILT=$(jq -r '.unchanged != true' build/s0_probe_report.json)
+        echo "built=$BUILT" >> "$GITHUB_OUTPUT"
 
     - name: Report upstream staleness
-      if: steps.upstream.outputs.unchanged != 'true'
+      if: steps.pipeline.outputs.built == 'true'
       # A WARNING, never a failure. A hard fail refuses to publish, so the
       # manifest carrying the outage banner is never written and the banner can
       # never render — the hard fail and the banner cancel each other out. Stale
@@ -118,7 +130,7 @@ jobs:
         fi
 
     - name: Publish the verified build
-      if: steps.upstream.outputs.unchanged != 'true'
+      if: steps.pipeline.outputs.built == 'true'
       # Copies into public/data/ only after both gates report ok, so a refused
       # build leaves the last known-good published data untouched. The archive
       # half of phase 2 is no longer blocked — releases exist now, and the next
@@ -139,7 +151,7 @@ jobs:
         cp -r build/history public/data/history
 
     - name: Verify the paint tables the manifest names actually exist
-      if: steps.upstream.outputs.unchanged != 'true'
+      if: steps.pipeline.outputs.built == 'true'
       # `vite.config.ts` inlines `manifest.assets.paint` into index.html at BUILD
       # time so the 24 KB paint fetch starts in the same tick as the manifest
       # fetch. A manifest naming a file that was not published is therefore not a
@@ -153,7 +165,7 @@ jobs:
         sha256sum -c "$RUNNER_TEMP/paint.sha256"
 
     - name: Upload immutable release archives
-      if: steps.upstream.outputs.unchanged != 'true'
+      if: steps.pipeline.outputs.built == 'true'
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
@@ -173,7 +185,7 @@ jobs:
         done < <(jq -r '.assets.archives[] | "\(.file) \(.sha256)"' build/manifest.json)
 
     - name: Check for changes to commit
-      if: steps.upstream.outputs.unchanged != 'true'
+      if: steps.pipeline.outputs.built == 'true'
       id: check_changes
       # Identity covers snapshot, paint, history, and published metadata, excluding timestamps.
       run: |
@@ -193,7 +205,7 @@ jobs:
 
     - name: Commit and push if changed
       id: commit
-      if: steps.upstream.outputs.unchanged != 'true' && steps.check_changes.outputs.changes == 'true'
+      if: steps.pipeline.outputs.built == 'true' && steps.check_changes.outputs.changes == 'true'
       run: |
         set -euo pipefail
         git config --local user.email "action@github.com"
