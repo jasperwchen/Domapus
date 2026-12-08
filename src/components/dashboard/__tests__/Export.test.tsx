@@ -179,9 +179,6 @@ function makeZip(overrides: Partial<ZipData> = {}): ZipData {
     msp_rse: null,
     dom_rse: null,
     rel: null,
-    f_h12: null,
-    f_sigma: null,
-    f_tier: null,
     lisa: null,
 
     // Real polygon bbox, as offsets from the anchor.

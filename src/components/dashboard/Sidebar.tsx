@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   X, ArrowLeft, BarChart3, ChevronDown, Loader2,
 } from "lucide-react";
+import { MetricSkeleton } from "./MetricSkeleton";
 import { Button } from "@/components/ui/button";
 import { TrendTriangle, TREND_UP_CLASS, TREND_DOWN_CLASS } from "./TrendTriangle";
 import { ZipData } from "./map/types";
@@ -89,14 +90,16 @@ export function Sidebar({
   const [width, setWidth] = useSidebarWidth();
   const [dragging, setDragging] = useState(false);
 
+  const zipCode = zipData?.zipCode;
+
   // Focus management: move focus to heading when sidebar opens. preventScroll, because the
   // heading is already at the top: on a phone the focus scrolled the half-open sheet's
   // overflow-hidden body 24 px and the "Expand details" control covered the ZIP number.
   useEffect(() => {
-    if (isOpen && zipData && headingRef.current) {
+    if (isOpen && zipCode && headingRef.current) {
       headingRef.current.focus({ preventScroll: true });
     }
-  }, [isOpen, zipData]);
+  }, [isOpen, zipCode]);
 
   if (!isOpen || !zipData) return null;
 
@@ -148,7 +151,7 @@ export function Sidebar({
             </Suspense>
           </div>
         ) : (
-          <Details zipData={zipData} selectedMetric={selectedMetric} />
+          <Details zipData={store?.get(zipData.zipCode) ?? zipData} selectedMetric={selectedMetric} />
         )}
 
         <div className="flex-none px-4 py-3 border-t border-dashboard-border bg-dashboard-panel">
@@ -350,7 +353,7 @@ function Details({ zipData, selectedMetric }: { zipData: ZipData; selectedMetric
  *  the one the user had just clicked a colour for was somewhere in the middle. */
 function Hero({ zipData, metricKey }: { zipData: ZipData; metricKey: string }) {
   const m = METRIC_DEFINITIONS[metricKey];
-  const value = zipData[m.key as keyof ZipData] as number | null;
+  const value = zipData[m.key as keyof ZipData] as number | null | undefined;
   const yoy = m.yoyKey ? formatChange(zipData[m.yoyKey] as number | null, m.yoyFormat) : null;
   const mom = m.momKey ? formatChange(zipData[m.momKey] as number | null, m.momFormat) : null;
 
@@ -360,7 +363,7 @@ function Hero({ zipData, metricKey }: { zipData: ZipData; metricKey: string }) {
   const rse = metricKey === "median_sale_price" ? zipData.msp_rse
     : metricKey === "median_dom" ? zipData.dom_rse
     : null;
-  const sales = typeof zipData.homes_sold === "number" ? zipData.homes_sold : null;
+  const sales = zipData.homes_sold;
 
   // Say which clock the number is on: ZHVI is a calendar month, Redfin a rolling three months.
   const period = metricKey.startsWith("zhvi")
@@ -373,21 +376,27 @@ function Hero({ zipData, metricKey }: { zipData: ZipData; metricKey: string }) {
         {m.label}
       </p>
       <p className="mt-0.5 text-3xl font-bold tabular-nums leading-none text-foreground">
-        {value === null || value === undefined || isNaN(value)
-          ? "n/a"
-          : formatMetricValue(value, m.format as FormatType)}
+        {value === undefined
+          ? <MetricSkeleton />
+          : value === null || isNaN(value) ? "n/a" : formatMetricValue(value, m.format as FormatType)}
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        {mom && !mom.isZero && <Delta change={mom} suffix="MoM" />}
-        {yoy && !yoy.isZero && <Delta change={yoy} suffix="YoY" noise={yoyNoise(zipData, metricKey)} />}
+        {m.momKey && (zipData[m.momKey] === undefined
+          ? <MetricSkeleton />
+          : mom && !mom.isZero && <Delta change={mom} suffix="MoM" />)}
+        {m.yoyKey && (zipData[m.yoyKey] === undefined
+          ? <MetricSkeleton />
+          : yoy && !yoy.isZero && <Delta change={yoy} suffix="YoY" noise={yoyNoise(zipData, metricKey)} />)}
       </div>
       <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
         {period}
-        {typeof rse === "number" && isFinite(rse) && sales !== null && (
-          <>
-            {" · "}±{(rse * 100).toFixed(1)}% on {sales.toLocaleString()}{" "}
-            {sales === 1 ? "sale" : "sales"}
-          </>
+        {typeof rse === "number" && isFinite(rse) && (
+          sales === undefined ? <>{" · "}<MetricSkeleton /></> : sales !== null && (
+            <>
+              {" · "}±{(rse * 100).toFixed(1)}% on {sales.toLocaleString()}{" "}
+              {sales === 1 ? "sale" : "sales"}
+            </>
+          )
         )}
       </p>
       {typeof zipData.lisa === "number" && LISA_LABELS[zipData.lisa] && (
@@ -426,8 +435,8 @@ function MetricGroup({
   const rows = useMemo(() => keys
     .map((k) => METRIC_DEFINITIONS[k])
     .filter(Boolean)
-    .map((m) => ({ m, value: zipData[m.key as keyof ZipData] as number | null }))
-    .filter(({ value }) => value !== null && value !== undefined && !isNaN(value)),
+    .map((m) => ({ m, value: zipData[m.key as keyof ZipData] as number | null | undefined }))
+    .filter(({ value }) => value === undefined || Number.isFinite(value)),
     [keys, zipData]);
 
   if (rows.length === 0) return null;
@@ -477,10 +486,10 @@ function MetricGroup({
                   {m.label}
                 </span>
                 <span className="shrink-0 text-sm font-semibold tabular-nums text-foreground">
-                  {formatMetricValue(value, m.format as FormatType)}
+                  {value === undefined ? <MetricSkeleton /> : formatMetricValue(value, m.format as FormatType)}
                 </span>
                 <span className="w-[88px] shrink-0 text-right">
-                  {change && (
+                  {m.yoyKey && zipData[m.yoyKey] === undefined ? <MetricSkeleton /> : change && (
                     <Delta
                       change={change} suffix="YoY" compact showSuffix={false}
                       noise={yoyNoise(zipData, m.key as string)}

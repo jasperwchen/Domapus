@@ -232,6 +232,7 @@ describe("MapLibreMap", () => {
     const onMapMove = vi.fn();
     const zip = "00501";
     const store = {
+      hasMetricPack: (metric: string) => metric === "zhvi",
       n: 1, zips: [zip], anchors: () => ({ lng: [0], lat: [0] }), valueAt: () => 3,
       get: () => ({ zipCode: zip, zhvi: 100_000 }),
     } as unknown as ZipTable;

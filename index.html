@@ -68,26 +68,26 @@
       var file = paint[metric];
       var ok = function (r) { if (!r.ok) throw new Error(r.status); return r; };
 
-      // The methodology page draws no map, so skip the paint table and snapshot.
+      // The methodology page draws no map, so skip the paint table.
       // Consumers treat a null boot as "fetch it yourself".
       var mapless = /\/methodology\/?$/.test(location.pathname);
+
+      var manifest = !mapless
+        ? fetch(base + 'manifest.json', { signal: AbortSignal.timeout(30000) })
+            .then(function (r) { return ok(r).json(); })
+        : Promise.resolve(null);
+      window.__domapusManifest = manifest.catch(function () { return null; });
 
       // No inlined map (a build before the first pipeline run): resolve null.
       window.__domapusBoot = file && !mapless
         ? Promise.all([
-            fetch(base + 'manifest.json', { signal: AbortSignal.timeout(30000) }).then(function (r) { return ok(r).json(); }),
+            manifest,
             fetch(base + file, { signal: AbortSignal.timeout(30000) }).then(function (r) { return ok(r).arrayBuffer(); })
           ]).then(function (v) {
-            if (v[0].assets.paint[metric].file !== file) throw new Error('Release changed');
+            if (v[0]?.assets?.paint?.[metric]?.file !== file) throw new Error('Release changed');
             return { manifest: v[0], paint: v[1], metric: metric };
           }).catch(function () { return null; })
         : Promise.resolve(null);
-
-      window.__zipDataPromise = mapless
-        ? Promise.resolve(null)
-        : fetch(base + '%VITE_SNAPSHOT_FILE%', { signal: AbortSignal.timeout(120000) })
-            .then(function (r) { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
-            .catch(function () { return null; });
     })();
   </script>
 

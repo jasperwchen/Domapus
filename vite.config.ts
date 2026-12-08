@@ -42,10 +42,6 @@ export default defineConfig(({ mode, command }) => {
 
   process.env.VITE_PAINT_MAP = paintMap();
   process.env.VITE_METRO_PAGES = metroPages();
-  try {
-    const mf = JSON.parse(readFileSync("public/data/manifest.json", "utf8"));
-    process.env.VITE_SNAPSHOT_FILE = mf.assets?.snapshot ?? "zip-data.json";
-  } catch { process.env.VITE_SNAPSHOT_FILE = "zip-data.json"; }
 
   return {
     base,

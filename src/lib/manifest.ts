@@ -75,21 +75,9 @@ export function boot(): Promise<BootPayload | null> {
   }) ?? Promise.resolve(null);
 }
 
-/** The prefetched snapshot, handed over exactly once. The buffer is transferred to the
- *  worker and detached, and the dashboard remounts on Back from /methodology; a second reader
- *  would post a detached buffer and hang. Returns null so the caller fetches the URL. */
-export async function takeSnapshotPrefetch(): Promise<ArrayBuffer | null> {
-  const w = window as unknown as Record<string, unknown>;
-  const p = w.__zipDataPromise as Promise<ArrayBuffer | null> | undefined;
-  w.__zipDataPromise = undefined;
-  if (!p) return null;
-  let timer: ReturnType<typeof setTimeout>;
-  try {
-    return await Promise.race([
-      p.then(buf => buf && buf.byteLength > 0 ? buf : null).catch(() => null),
-      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 120_000); }),
-    ]);
-  } finally { clearTimeout(timer!); }
+/** The manifest can be ready while the boot paint is still downloading. */
+export function bootManifest(): Promise<Manifest | null> | undefined {
+  return (window as unknown as { __domapusManifest?: Promise<Manifest | null> }).__domapusManifest;
 }
 
 /** `fresh` revalidates past the HTTP cache: Pages serves JSON with max-age=600. */

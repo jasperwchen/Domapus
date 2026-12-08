@@ -1,4 +1,4 @@
-import type { SnapshotHeader } from "@/lib/snapshot";
+import type { SnapshotHeader, SnapshotPackHeader } from "@/lib/snapshot";
 
 export interface WorkerMessage {
   id: string;
@@ -8,13 +8,12 @@ export interface WorkerMessage {
 
 export interface LoadSnapshotRequest {
   url: string;
-  /** Started by index.html before the bundle parses, so it is usually in flight. */
-  prefetchedBuffer?: ArrayBuffer;
+  timeout: number;
 }
 
 export interface SnapshotReadyResponse {
   /** Dicts, scales, breaks and the ZIP list. Small, structured-cloned. */
-  header: SnapshotHeader;
+  header: SnapshotHeader | SnapshotPackHeader;
   /** One Int32Array buffer per column, TRANSFERRED — zero copies. */
   buffers: Record<string, ArrayBuffer>;
   bytes: number;

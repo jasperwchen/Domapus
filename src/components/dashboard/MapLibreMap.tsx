@@ -39,6 +39,9 @@ interface MapProps {
   /** Null until the snapshot lands. The map still paints without it — the paint
    *  table colours the fill — so nothing here may block on it. */
   store: ZipTable | null;
+  coreStore?: ZipTable | null;
+  onFullColour?: () => void;
+  onMapClick?: () => void;
   isLoading: boolean;
   loadingProgress?: ProgressData;
   /** The one live class authority. Swapping it bumps an epoch; the painter
@@ -136,6 +139,9 @@ export function MapLibreMap({
   searchTrigger,
   metroHighlight,
   store,
+  coreStore = store,
+  onFullColour,
+  onMapClick,
   isLoading,
   loadingProgress,
   classSource,
@@ -207,10 +213,10 @@ export function MapLibreMap({
   }, []);
 
   // Refs for current data to avoid stale closures
-  const propsRef = useRef({ store, selectedMetric, onZipSelect });
+  const propsRef = useRef({ store, coreStore, selectedMetric, onZipSelect, onMapClick });
   useEffect(() => {
-    propsRef.current = { store, selectedMetric, onZipSelect };
-  }, [store, selectedMetric, onZipSelect]);
+    propsRef.current = { store, coreStore, selectedMetric, onZipSelect, onMapClick };
+  }, [store, coreStore, selectedMetric, onZipSelect, onMapClick]);
   const hasData = useMemo(() => (store?.n ?? 0) > 0, [store]);
   const recoverMapView = useCallback((map: maplibregl.Map) => {
     requestAnimationFrame(() => {
@@ -279,6 +285,12 @@ export function MapLibreMap({
           const zipCode = (props.ZCTA5CE20 || props.zipCode || props.id) as string;
           const { store: currentStore, selectedMetric: currentMetric } = propsRef.current;
 
+          if (!currentStore?.hasMetricPack(currentMetric)) {
+            popupRef.current?.remove();
+            clearHover();
+            return;
+          }
+
           // Rebuild popup DOM only when the hovered ZIP changes; within a ZIP just move it.
           if (zipCode && zipCode === hoveredZipRef.current && popupRef.current) {
             popupRef.current.setLngLat(ev.lngLat);
@@ -324,6 +336,7 @@ export function MapLibreMap({
     };
 
     const clickHandler = (e: MapMouseEvent) => {
+      propsRef.current.onMapClick?.();
       notifyUserInteraction();
       if (!map.getLayer(layerId)) return;
       // Markers first, with a small hit box, then fall through to the fill.
@@ -341,7 +354,7 @@ export function MapLibreMap({
 
       const props = features[0].properties ?? {};
       const zipCode = (props.ZCTA5CE20 || props.zip || props.zipCode || props.id) as string;
-      const { store: currentStore, onZipSelect: currentOnSelect } = propsRef.current;
+      const { coreStore: currentStore, onZipSelect: currentOnSelect } = propsRef.current;
       if (!currentStore) {
         // Paint can colour the map before the snapshot lands; search already
         // explains this, clicks used to fail silently.
@@ -809,31 +822,32 @@ export function MapLibreMap({
     painter.schedule(classSource, () => {
       if (selectedMetricRef.current !== selectedMetric) return;
       setHasPainted(true);
+      onFullColour?.();
       finishMetricSwitch(ticket);
       trackOnce("map_first_colour", { metric: selectedMetric, value_ms: Math.round(performance.now()) });
     });
-  }, [zipStyle, classSource, selectedMetric]);
+  }, [zipStyle, classSource, selectedMetric, onFullColour]);
 
   // Build outliers from the snapshot; the toggle only changes visibility.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !zipStyle || !store) return;
+    if (!map || !zipStyle || !coreStore) return;
     const src = map.getSource(OUTLIER_SOURCE) as maplibregl.GeoJSONSource | undefined;
     if (!src) return;
 
-    const { lng, lat } = store.anchors();
+    const { lng, lat } = coreStore.anchors();
     const features: PointFC["features"] = [];
-    for (let row = 0; row < store.n; row++) {
-      const cls = store.valueAt("lisa", row);
+    for (let row = 0; row < coreStore.n; row++) {
+      const cls = coreStore.valueAt("lisa", row);
       if ((cls !== 3 && cls !== 4) || Number.isNaN(lng[row]) || Number.isNaN(lat[row])) continue;
       features.push({
         type: "Feature",
         geometry: { type: "Point", coordinates: [lng[row], lat[row]] },
-        properties: { zip: store.zips[row], cls },
+        properties: { zip: coreStore.zips[row], cls },
       });
     }
     src.setData({ type: "FeatureCollection", features });
-  }, [zipStyle, store]);
+  }, [zipStyle, coreStore]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -846,7 +860,7 @@ export function MapLibreMap({
   // depend on the bbox columns passing their scale check.
   const labelBuild = useCallback(() => {
     const map = mapRef.current;
-    const s = propsRef.current.store;
+    const s = propsRef.current.coreStore;
     if (!map || !s) return;
     const src = map.getSource(LABEL_SOURCE) as maplibregl.GeoJSONSource | undefined;
     if (!src) return;
@@ -886,16 +900,24 @@ export function MapLibreMap({
   const labelBuildRef = useRef(labelBuild);
   useEffect(() => { labelBuildRef.current = labelBuild; }, [labelBuild]);
   // The snapshot can land after the first moveend, so build once when it does.
-  useEffect(() => { if (zipStyle && store) labelBuild(); }, [zipStyle, store, labelBuild]);
+  useEffect(() => { if (zipStyle && coreStore) labelBuild(); }, [zipStyle, coreStore, labelBuild]);
 
   // The hover handler only rebuilds the popup when the ZIP under the cursor changes, so a
   // metric switch under a still cursor has to rebuild it here.
   useEffect(() => {
     const zip = hoveredZipRef.current;
-    const row = zip ? store?.get(zip) : null;
-    if (row && popupRef.current?.isOpen()) {
+    if (!zip || !popupRef.current?.isOpen()) return;
+    const row = store?.hasMetricPack(selectedMetric) ? store.get(zip) : null;
+    if (row) {
       popupRef.current.setDOMContent(createMetricPopupContent(row, selectedMetric));
+      return;
     }
+    popupRef.current.remove();
+    const map = mapRef.current;
+    if (map?.getSource(HL_SOURCE)) {
+      map.setFeatureState({ source: HL_SOURCE, sourceLayer: SOURCE_LAYER, id: zip }, { hovered: false });
+    }
+    hoveredZipRef.current = null;
   }, [selectedMetric, store]);
 
   // Selection follows the open panel; searching only controls camera movement.
@@ -923,14 +945,14 @@ export function MapLibreMap({
 
   useEffect(() => {
     if (!isMapReady || !mapRef.current || !searchZip) return;
-    const target = store?.get(searchZip);
+    const target = coreStore?.get(searchZip);
     if (!target) return;
     const map = mapRef.current;
     const { longitude, latitude } = target;
     if (longitude !== null && latitude !== null && Number.isFinite(longitude) && Number.isFinite(latitude)) {
       map.flyTo({ center: [longitude, latitude], zoom: 10, duration: 1500 });
     }
-  }, [isMapReady, searchZip, searchTrigger, store]);
+  }, [isMapReady, searchZip, searchTrigger, coreStore]);
 
 
   useEffect(() => {
