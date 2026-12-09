@@ -1,0 +1,2117 @@
+{
+  "schemaVersion": 2,
+  "label": "perf-2026-12",
+  "url": "http://localhost:4319/Domapus/?lat=39.5&lng=-98.35&zoom=4&metric=zhvi",
+  "gitSha": "91de348",
+  "valid": true,
+  "invalidReason": null,
+  "conditions": {
+    "net": "slow4g",
+    "cpu": 4,
+    "viewport": "1440x900",
+    "runs": 10,
+    "pinned": true,
+    "channel": "chrome",
+    "headed": false,
+    "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)"
+  },
+  "warnings": [],
+  "summary": {
+    "ttfb": {
+      "median": 150.80000001192093,
+      "p95": 151,
+      "min": 150.5,
+      "max": 151.10000002384186,
+      "n": 10
+    },
+    "fcp": {
+      "median": 1680,
+      "p95": 1684,
+      "min": 1668,
+      "max": 1692,
+      "n": 10
+    },
+    "lcp": {
+      "median": 3204,
+      "p95": 3216,
+      "min": 3176,
+      "max": 3232,
+      "n": 10
+    },
+    "cls": {
+      "median": 0.002508510762281378,
+      "p95": 0.002508510762281378,
+      "min": 0.002508510762281378,
+      "max": 0.002508510762281378,
+      "n": 10
+    },
+    "domContentLoaded": {
+      "median": 1621.199999988079,
+      "p95": 1628.300000011921,
+      "min": 1611.5999999642372,
+      "max": 1635.300000011921,
+      "n": 10
+    },
+    "loadEvent": {
+      "median": 1621.199999988079,
+      "p95": 1628.6000000238419,
+      "min": 1611.5999999642372,
+      "max": 1635.3999999761581,
+      "n": 10
+    },
+    "wallMs": {
+      "median": 22113,
+      "p95": 22125,
+      "min": 22081,
+      "max": 22133,
+      "n": 10
+    },
+    "firstZipColour": {
+      "median": 3902.7999999523163,
+      "p95": 3919.399999976158,
+      "min": 3897,
+      "max": 3927.899999976158,
+      "n": 10
+    },
+    "allZipColour": {
+      "median": 12973.800000011921,
+      "p95": 12980.899999976158,
+      "min": 12947.699999988079,
+      "max": 12982.300000011921,
+      "n": 10
+    },
+    "hoverReady": {
+      "median": 18069,
+      "p95": 18076.69999998808,
+      "min": 18031.099999964237,
+      "max": 18083.099999964237,
+      "n": 10
+    },
+    "tbt": {
+      "median": 27,
+      "p95": 30,
+      "min": 24,
+      "max": 46,
+      "n": 10
+    },
+    "maxLongTask": {
+      "median": 72,
+      "p95": 75,
+      "min": 69,
+      "max": 89,
+      "n": 10
+    },
+    "longTaskCount": {
+      "median": 2,
+      "p95": 2,
+      "min": 2,
+      "max": 2,
+      "n": 10
+    },
+    "loafCount": {
+      "median": 4,
+      "p95": 5,
+      "min": 3,
+      "max": 5,
+      "n": 10
+    },
+    "loafBlockingMs": {
+      "median": 56,
+      "p95": 60.4,
+      "min": 52.7,
+      "max": 75.5,
+      "n": 10
+    },
+    "transferTotal": {
+      "median": 4971561,
+      "p95": 4971620,
+      "min": 4971527,
+      "max": 4971622,
+      "n": 10
+    },
+    "gatingBytes": {
+      "median": 34536,
+      "p95": 34536,
+      "min": 34536,
+      "max": 34536,
+      "n": 10
+    },
+    "gatingBytesLegacy": {
+      "median": 0,
+      "p95": 0,
+      "min": 0,
+      "max": 0,
+      "n": 10
+    },
+    "requestCount": {
+      "median": 44,
+      "p95": 44,
+      "min": 44,
+      "max": 44,
+      "n": 10
+    },
+    "worstInteractionMs": {
+      "median": 72,
+      "p95": 80,
+      "min": 64,
+      "max": 80,
+      "n": 10
+    },
+    "heapBytes": {
+      "median": 21514244,
+      "p95": 22977524,
+      "min": 19112976,
+      "max": 23040912,
+      "n": 10
+    },
+    "heapBytesAfterInteraction": {
+      "median": 88384136,
+      "p95": 97484872,
+      "min": 28292880,
+      "max": 98262604,
+      "n": 10
+    },
+    "sourceReloads": {
+      "median": 0,
+      "p95": 0,
+      "min": 0,
+      "max": 0,
+      "n": 10
+    },
+    "featureStateWrites": {
+      "median": 23655,
+      "p95": 23655,
+      "min": 23655,
+      "max": 23655,
+      "n": 10
+    },
+    "featureStateSkipped": {
+      "median": 10116,
+      "p95": 10116,
+      "min": 10116,
+      "max": 10116,
+      "n": 10
+    },
+    "metricSwitchMs": {
+      "median": 59.19999998807907,
+      "p95": 64,
+      "min": 57.5,
+      "max": 64.80000001192093,
+      "n": 10
+    },
+    "scenarios": {
+      "pan.z4": {
+        "durationMs": {
+          "median": 836,
+          "p95": 851,
+          "min": 834,
+          "max": 853,
+          "n": 10
+        },
+        "dropped": {
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 2,
+          "n": 10
+        },
+        "longestFrameMs": {
+          "median": 33.29999999999927,
+          "p95": 33.39999999999782,
+          "min": 33.19999999999709,
+          "max": 33.400000000001455,
+          "n": 10
+        },
+        "p95FrameMs": {
+          "median": 16.700000000000728,
+          "p95": 16.799999999999272,
+          "min": 16.700000000000728,
+          "max": 16.80000000000291,
+          "n": 10
+        },
+        "loafBlockingMs": {
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0,
+          "n": 10
+        }
+      },
+      "pan.z7": {
+        "durationMs": {
+          "median": 797,
+          "p95": 799,
+          "min": 796,
+          "max": 804,
+          "n": 10
+        },
+        "dropped": {
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0,
+          "n": 10
+        },
+        "longestFrameMs": {
+          "median": 16.799999999999272,
+          "p95": 16.80000000000291,
+          "min": 16.700000000000728,
+          "max": 16.80000000000291,
+          "n": 10
+        },
+        "p95FrameMs": {
+          "median": 16.700000000000728,
+          "p95": 16.799999999999272,
+          "min": 16.700000000000728,
+          "max": 16.799999999999272,
+          "n": 10
+        },
+        "loafBlockingMs": {
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0,
+          "n": 10
+        }
+      },
+      "pan.z10": {
+        "durationMs": {
+          "median": 802,
+          "p95": 806,
+          "min": 779,
+          "max": 809,
+          "n": 10
+        },
+        "dropped": {
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0,
+          "n": 10
+        },
+        "longestFrameMs": {
+          "median": 16.799999999999272,
+          "p95": 16.80000000000291,
+          "min": 16.700000000000728,
+          "max": 16.80000000000291,
+          "n": 10
+        },
+        "p95FrameMs": {
+          "median": 16.700000000000728,
+          "p95": 16.799999999999272,
+          "min": 16.700000000000728,
+          "max": 16.799999999999272,
+          "n": 10
+        },
+        "loafBlockingMs": {
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0,
+          "n": 10
+        }
+      },
+      "zoom.in": {
+        "durationMs": {
+          "median": 1626,
+          "p95": 1629,
+          "min": 1624,
+          "max": 1630,
+          "n": 10
+        },
+        "dropped": {
+          "median": 0,
+          "p95": 1,
+          "min": 0,
+          "max": 1,
+          "n": 10
+        },
+        "longestFrameMs": {
+          "median": 16.80000000000291,
+          "p95": 33.39999999999782,
+          "min": 16.799999999999272,
+          "max": 33.400000000001455,
+          "n": 10
+        },
+        "p95FrameMs": {
+          "median": 16.700000000000728,
+          "p95": 16.799999999999272,
+          "min": 16.700000000000728,
+          "max": 16.799999999999272,
+          "n": 10
+        },
+        "loafBlockingMs": {
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0,
+          "n": 10
+        }
+      },
+      "zoom.out": {
+        "durationMs": {
+          "median": 1631,
+          "p95": 1633,
+          "min": 1630,
+          "max": 1633,
+          "n": 10
+        },
+        "dropped": {
+          "median": 1,
+          "p95": 2,
+          "min": 1,
+          "max": 2,
+          "n": 10
+        },
+        "longestFrameMs": {
+          "median": 33.30000000000291,
+          "p95": 33.400000000001455,
+          "min": 33.29999999999927,
+          "max": 33.5,
+          "n": 10
+        },
+        "p95FrameMs": {
+          "median": 16.700000000004366,
+          "p95": 16.799999999999272,
+          "min": 16.700000000004366,
+          "max": 16.80000000000291,
+          "n": 10
+        },
+        "loafBlockingMs": {
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0,
+          "n": 10
+        }
+      },
+      "hover.sweep": {
+        "durationMs": {
+          "median": 3781,
+          "p95": 3783,
+          "min": 3765,
+          "max": 3784,
+          "n": 10
+        },
+        "dropped": {
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0,
+          "n": 10
+        },
+        "longestFrameMs": {
+          "median": 16.80000000000291,
+          "p95": 16.80000000000291,
+          "min": 16.80000000000291,
+          "max": 16.80000000000291,
+          "n": 10
+        },
+        "p95FrameMs": {
+          "median": 16.700000000004366,
+          "p95": 16.799999999995634,
+          "min": 16.700000000004366,
+          "max": 16.799999999995634,
+          "n": 10
+        },
+        "loafBlockingMs": {
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0,
+          "n": 10
+        }
+      },
+      "click.sidebar": {
+        "durationMs": {
+          "median": 2526,
+          "p95": 2528,
+          "min": 2504,
+          "max": 2531,
+          "n": 10
+        },
+        "dropped": {
+          "median": 0,
+          "p95": 1,
+          "min": 0,
+          "max": 1,
+          "n": 10
+        },
+        "longestFrameMs": {
+          "median": 16.80000000000291,
+          "p95": 33.30000000000291,
+          "min": 16.80000000000291,
+          "max": 33.39999999999418,
+          "n": 10
+        },
+        "p95FrameMs": {
+          "median": 16.700000000004366,
+          "p95": 16.799999999995634,
+          "min": 16.700000000004366,
+          "max": 16.80000000000291,
+          "n": 10
+        },
+        "loafBlockingMs": {
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0,
+          "n": 10
+        }
+      },
+      "metric.cycle": {
+        "durationMs": {
+          "median": 6612,
+          "p95": 6645,
+          "min": 6551,
+          "max": 6677,
+          "n": 10
+        },
+        "dropped": {
+          "median": 5,
+          "p95": 6,
+          "min": 1,
+          "max": 6,
+          "n": 10
+        },
+        "longestFrameMs": {
+          "median": 33.400000000001455,
+          "p95": 33.400000000001455,
+          "min": 33.400000000001455,
+          "max": 49.900000000001455,
+          "n": 10
+        },
+        "p95FrameMs": {
+          "median": 16.799999999995634,
+          "p95": 16.799999999995634,
+          "min": 16.700000000004366,
+          "max": 16.799999999995634,
+          "n": 10
+        },
+        "loafBlockingMs": {
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0,
+          "n": 10
+        }
+      },
+      "search.flyTo": {
+        "durationMs": {
+          "median": 2246,
+          "p95": 2257,
+          "min": 2227,
+          "max": 2257,
+          "n": 10
+        },
+        "dropped": {
+          "median": 2,
+          "p95": 2,
+          "min": 2,
+          "max": 4,
+          "n": 10
+        },
+        "longestFrameMs": {
+          "median": 66.60000000000582,
+          "p95": 66.69999999999709,
+          "min": 66.59999999999854,
+          "max": 66.79999999999563,
+          "n": 10
+        },
+        "p95FrameMs": {
+          "median": 16.700000000004366,
+          "p95": 16.799999999995634,
+          "min": 16.700000000004366,
+          "max": 16.799999999995634,
+          "n": 10
+        },
+        "loafBlockingMs": {
+          "median": 23.4,
+          "p95": 29.5,
+          "min": 18.7,
+          "max": 29.9,
+          "n": 10
+        }
+      },
+      "toggle.autoScale": {
+        "durationMs": {
+          "median": 1761,
+          "p95": 1776,
+          "min": 1720,
+          "max": 1778,
+          "n": 10
+        },
+        "dropped": {
+          "median": 0,
+          "p95": 1,
+          "min": 0,
+          "max": 1,
+          "n": 10
+        },
+        "longestFrameMs": {
+          "median": 16.80000000000291,
+          "p95": 33.299999999995634,
+          "min": 16.80000000000291,
+          "max": 33.299999999995634,
+          "n": 10
+        },
+        "p95FrameMs": {
+          "median": 16.700000000004366,
+          "p95": 16.700000000004366,
+          "min": 16.700000000004366,
+          "max": 16.799999999995634,
+          "n": 10
+        },
+        "loafBlockingMs": {
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0,
+          "n": 10
+        }
+      },
+      "toggle.outliers": {
+        "durationMs": {
+          "median": 1665,
+          "p95": 1680,
+          "min": 1647,
+          "max": 1680,
+          "n": 10
+        },
+        "dropped": {
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0,
+          "n": 10
+        },
+        "longestFrameMs": {
+          "median": 16.80000000000291,
+          "p95": 16.80000000000291,
+          "min": 16.799999999995634,
+          "max": 16.80000000000291,
+          "n": 10
+        },
+        "p95FrameMs": {
+          "median": 16.700000000004366,
+          "p95": 16.799999999995634,
+          "min": 16.700000000004366,
+          "max": 16.799999999995634,
+          "n": 10
+        },
+        "loafBlockingMs": {
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0,
+          "n": 10
+        }
+      }
+    },
+    "byKind": {
+      "other": {
+        "median": 2654344,
+        "p95": 2654344,
+        "min": 2654344,
+        "max": 2654344,
+        "n": 10
+      },
+      "js": {
+        "median": 446246,
+        "p95": 446246,
+        "min": 446246,
+        "max": 446246,
+        "n": 10
+      },
+      "css": {
+        "median": 18529,
+        "p95": 18529,
+        "min": 18529,
+        "max": 18529,
+        "n": 10
+      },
+      "basemap": {
+        "median": 435175,
+        "p95": 435234,
+        "min": 435141,
+        "max": 435236,
+        "n": 10
+      },
+      "pmtiles": {
+        "median": 1417267,
+        "p95": 1417267,
+        "min": 1417267,
+        "max": 1417267,
+        "n": 10
+      }
+    },
+    "marks": {
+      "map:applyChoropleth": {
+        "median": 25.100000023841858,
+        "p95": 26.19999998807907,
+        "min": 24.400000035762787,
+        "max": 26.799999952316284,
+        "n": 10
+      },
+      "store:construct": {
+        "median": 4.5,
+        "p95": 5.199999988079071,
+        "min": 4,
+        "max": 5.200000047683716,
+        "n": 10
+      }
+    }
+  },
+  "samples": [
+    {
+      "ttfb": 150.60000002384186,
+      "fcp": 1684,
+      "lcp": 3212,
+      "firstZipColour": 3912.800000011921,
+      "allZipColour": 12973.800000011921,
+      "hoverReady": 18069,
+      "cls": 0.002508510762281378,
+      "tbt": 28,
+      "maxLongTask": 72,
+      "longTaskCount": 2,
+      "loafCount": 4,
+      "loafBlockingMs": 56,
+      "domContentLoaded": 1628.300000011921,
+      "loadEvent": 1628.6000000238419,
+      "mainThreadResourceCount": 26,
+      "marks": {
+        "map:applyChoropleth": 24.400000035762787,
+        "store:construct": 4
+      },
+      "pinnedViewApplied": true,
+      "sourceReloads": 0,
+      "featureStateWrites": 23655,
+      "featureStateSkipped": 10116,
+      "transferTotal": 4971527,
+      "gatingBytes": 34536,
+      "gatingBytesLegacy": 0,
+      "byKind": {
+        "other": 2654344,
+        "js": 446246,
+        "css": 18529,
+        "basemap": 435141,
+        "pmtiles": 1417267
+      },
+      "requestCount": 44,
+      "heapBytes": 20948180,
+      "heapBytesAfterInteraction": 28292880,
+      "worstInteractionMs": 80,
+      "metricSwitchMs": 64,
+      "wallMs": 22119,
+      "painted": true,
+      "scenarios": {
+        "pan.z4": {
+          "durationMs": 837,
+          "frames": 49,
+          "dropped": 1,
+          "longestFrameMs": 33.29999999999927,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z7": {
+          "durationMs": 797,
+          "frames": 47,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z10": {
+          "durationMs": 805,
+          "frames": 48,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.in": {
+          "durationMs": 1624,
+          "frames": 97,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.out": {
+          "durationMs": 1631,
+          "frames": 96,
+          "dropped": 1,
+          "longestFrameMs": 33.29999999999927,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 1,
+          "loafBlockingMs": 0
+        },
+        "hover.sweep": {
+          "durationMs": 3783,
+          "frames": 227,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "click.sidebar": {
+          "durationMs": 2525,
+          "frames": 150,
+          "dropped": 1,
+          "longestFrameMs": 33.30000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 1,
+          "loafBlockingMs": 0
+        },
+        "metric.cycle": {
+          "durationMs": 6644,
+          "frames": 392,
+          "dropped": 6,
+          "longestFrameMs": 33.400000000001455,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0,
+          "switches": 7
+        },
+        "search.flyTo": {
+          "durationMs": 2249,
+          "frames": 129,
+          "dropped": 2,
+          "longestFrameMs": 66.60000000000582,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 1,
+          "loafBlockingMs": 18.7
+        },
+        "toggle.autoScale": {
+          "durationMs": 1773,
+          "frames": 106,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "toggle.outliers": {
+          "durationMs": 1678,
+          "frames": 100,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        }
+      },
+      "notes": []
+    },
+    {
+      "ttfb": 150.5,
+      "fcp": 1668,
+      "lcp": 3200,
+      "firstZipColour": 3902.7999999523163,
+      "allZipColour": 12975.099999964237,
+      "hoverReady": 18072.099999964237,
+      "cls": 0.002508510762281378,
+      "tbt": 26,
+      "maxLongTask": 71,
+      "longTaskCount": 2,
+      "loafCount": 3,
+      "loafBlockingMs": 53.9,
+      "domContentLoaded": 1613.3999999761581,
+      "loadEvent": 1613.3999999761581,
+      "mainThreadResourceCount": 26,
+      "marks": {
+        "map:applyChoropleth": 26.799999952316284,
+        "store:construct": 5.200000047683716
+      },
+      "pinnedViewApplied": true,
+      "sourceReloads": 0,
+      "featureStateWrites": 23655,
+      "featureStateSkipped": 10116,
+      "transferTotal": 4971622,
+      "gatingBytes": 34536,
+      "gatingBytesLegacy": 0,
+      "byKind": {
+        "other": 2654344,
+        "js": 446246,
+        "css": 18529,
+        "basemap": 435236,
+        "pmtiles": 1417267
+      },
+      "requestCount": 44,
+      "heapBytes": 21078156,
+      "heapBytesAfterInteraction": 88384136,
+      "worstInteractionMs": 80,
+      "metricSwitchMs": 64.80000001192093,
+      "wallMs": 22106,
+      "painted": true,
+      "scenarios": {
+        "pan.z4": {
+          "durationMs": 837,
+          "frames": 49,
+          "dropped": 1,
+          "longestFrameMs": 33.29999999999927,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z7": {
+          "durationMs": 799,
+          "frames": 47,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z10": {
+          "durationMs": 779,
+          "frames": 47,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.in": {
+          "durationMs": 1627,
+          "frames": 97,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.out": {
+          "durationMs": 1630,
+          "frames": 96,
+          "dropped": 1,
+          "longestFrameMs": 33.5,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 1,
+          "loafBlockingMs": 0
+        },
+        "hover.sweep": {
+          "durationMs": 3779,
+          "frames": 227,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "click.sidebar": {
+          "durationMs": 2527,
+          "frames": 150,
+          "dropped": 1,
+          "longestFrameMs": 33.39999999999418,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 1,
+          "loafBlockingMs": 0
+        },
+        "metric.cycle": {
+          "durationMs": 6677,
+          "frames": 394,
+          "dropped": 6,
+          "longestFrameMs": 33.400000000001455,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 1,
+          "loafBlockingMs": 0,
+          "switches": 7
+        },
+        "search.flyTo": {
+          "durationMs": 2228,
+          "frames": 128,
+          "dropped": 2,
+          "longestFrameMs": 66.59999999999854,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 2,
+          "loafBlockingMs": 22.1
+        },
+        "toggle.autoScale": {
+          "durationMs": 1778,
+          "frames": 106,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "toggle.outliers": {
+          "durationMs": 1680,
+          "frames": 100,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        }
+      },
+      "notes": []
+    },
+    {
+      "ttfb": 150.5999999642372,
+      "fcp": 1668,
+      "lcp": 3176,
+      "firstZipColour": 3897,
+      "allZipColour": 12959.199999988079,
+      "hoverReady": 18048.899999976158,
+      "cls": 0.002508510762281378,
+      "tbt": 25,
+      "maxLongTask": 71,
+      "longTaskCount": 2,
+      "loafCount": 3,
+      "loafBlockingMs": 53.7,
+      "domContentLoaded": 1611.5999999642372,
+      "loadEvent": 1611.5999999642372,
+      "mainThreadResourceCount": 26,
+      "marks": {
+        "map:applyChoropleth": 25.600000023841858,
+        "store:construct": 4
+      },
+      "pinnedViewApplied": true,
+      "sourceReloads": 0,
+      "featureStateWrites": 23655,
+      "featureStateSkipped": 10116,
+      "transferTotal": 4971577,
+      "gatingBytes": 34536,
+      "gatingBytesLegacy": 0,
+      "byKind": {
+        "other": 2654344,
+        "js": 446246,
+        "css": 18529,
+        "basemap": 435191,
+        "pmtiles": 1417267
+      },
+      "requestCount": 44,
+      "heapBytes": 19112976,
+      "heapBytesAfterInteraction": 83341724,
+      "worstInteractionMs": 72,
+      "metricSwitchMs": 61.19999998807907,
+      "wallMs": 22085,
+      "painted": true,
+      "scenarios": {
+        "pan.z4": {
+          "durationMs": 853,
+          "frames": 50,
+          "dropped": 1,
+          "longestFrameMs": 33.20000000000073,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z7": {
+          "durationMs": 797,
+          "frames": 47,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z10": {
+          "durationMs": 785,
+          "frames": 47,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.in": {
+          "durationMs": 1626,
+          "frames": 97,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.out": {
+          "durationMs": 1632,
+          "frames": 96,
+          "dropped": 1,
+          "longestFrameMs": 33.400000000001455,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 1,
+          "loafBlockingMs": 0
+        },
+        "hover.sweep": {
+          "durationMs": 3780,
+          "frames": 226,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "click.sidebar": {
+          "durationMs": 2524,
+          "frames": 150,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "metric.cycle": {
+          "durationMs": 6630,
+          "frames": 391,
+          "dropped": 5,
+          "longestFrameMs": 49.900000000001455,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0,
+          "switches": 7
+        },
+        "search.flyTo": {
+          "durationMs": 2252,
+          "frames": 128,
+          "dropped": 2,
+          "longestFrameMs": 66.69999999999709,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 2,
+          "loafBlockingMs": 29.5
+        },
+        "toggle.autoScale": {
+          "durationMs": 1720,
+          "frames": 103,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "toggle.outliers": {
+          "durationMs": 1664,
+          "frames": 99,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        }
+      },
+      "notes": []
+    },
+    {
+      "ttfb": 151.10000002384186,
+      "fcp": 1692,
+      "lcp": 3204,
+      "firstZipColour": 3927.899999976158,
+      "allZipColour": 12980.899999976158,
+      "hoverReady": 18070.30000001192,
+      "cls": 0.002508510762281378,
+      "tbt": 27,
+      "maxLongTask": 72,
+      "longTaskCount": 2,
+      "loafCount": 4,
+      "loafBlockingMs": 55.7,
+      "domContentLoaded": 1635.300000011921,
+      "loadEvent": 1635.3999999761581,
+      "mainThreadResourceCount": 26,
+      "marks": {
+        "map:applyChoropleth": 25.400000035762787,
+        "store:construct": 4.600000023841858
+      },
+      "pinnedViewApplied": true,
+      "sourceReloads": 0,
+      "featureStateWrites": 23655,
+      "featureStateSkipped": 10116,
+      "transferTotal": 4971529,
+      "gatingBytes": 34536,
+      "gatingBytesLegacy": 0,
+      "byKind": {
+        "other": 2654344,
+        "js": 446246,
+        "css": 18529,
+        "basemap": 435143,
+        "pmtiles": 1417267
+      },
+      "requestCount": 44,
+      "heapBytes": 21550320,
+      "heapBytesAfterInteraction": 85127844,
+      "worstInteractionMs": 72,
+      "metricSwitchMs": 57.5,
+      "wallMs": 22119,
+      "painted": true,
+      "scenarios": {
+        "pan.z4": {
+          "durationMs": 835,
+          "frames": 49,
+          "dropped": 1,
+          "longestFrameMs": 33.29999999999927,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z7": {
+          "durationMs": 798,
+          "frames": 47,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z10": {
+          "durationMs": 802,
+          "frames": 48,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.in": {
+          "durationMs": 1626,
+          "frames": 97,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.out": {
+          "durationMs": 1631,
+          "frames": 95,
+          "dropped": 2,
+          "longestFrameMs": 33.39999999999782,
+          "p95FrameMs": 16.80000000000291,
+          "loafCount": 1,
+          "loafBlockingMs": 0
+        },
+        "hover.sweep": {
+          "durationMs": 3782,
+          "frames": 227,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "click.sidebar": {
+          "durationMs": 2525,
+          "frames": 151,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "metric.cycle": {
+          "durationMs": 6612,
+          "frames": 393,
+          "dropped": 3,
+          "longestFrameMs": 33.400000000001455,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0,
+          "switches": 7
+        },
+        "search.flyTo": {
+          "durationMs": 2246,
+          "frames": 129,
+          "dropped": 2,
+          "longestFrameMs": 66.60000000000582,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 1,
+          "loafBlockingMs": 28
+        },
+        "toggle.autoScale": {
+          "durationMs": 1776,
+          "frames": 105,
+          "dropped": 1,
+          "longestFrameMs": 33.299999999995634,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 1,
+          "loafBlockingMs": 0
+        },
+        "toggle.outliers": {
+          "durationMs": 1680,
+          "frames": 100,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        }
+      },
+      "notes": []
+    },
+    {
+      "ttfb": 151,
+      "fcp": 1684,
+      "lcp": 3196,
+      "firstZipColour": 3913.599999964237,
+      "allZipColour": 12977.399999976158,
+      "hoverReady": 18076.69999998808,
+      "cls": 0.002508510762281378,
+      "tbt": 30,
+      "maxLongTask": 75,
+      "longTaskCount": 2,
+      "loafCount": 4,
+      "loafBlockingMs": 60.4,
+      "domContentLoaded": 1625.5999999642372,
+      "loadEvent": 1626.3999999761581,
+      "mainThreadResourceCount": 26,
+      "marks": {
+        "map:applyChoropleth": 24.600000023841858,
+        "store:construct": 5.199999988079071
+      },
+      "pinnedViewApplied": true,
+      "sourceReloads": 0,
+      "featureStateWrites": 23655,
+      "featureStateSkipped": 10116,
+      "transferTotal": 4971620,
+      "gatingBytes": 34536,
+      "gatingBytesLegacy": 0,
+      "byKind": {
+        "other": 2654344,
+        "js": 446246,
+        "css": 18529,
+        "basemap": 435234,
+        "pmtiles": 1417267
+      },
+      "requestCount": 44,
+      "heapBytes": 22977524,
+      "heapBytesAfterInteraction": 91561888,
+      "worstInteractionMs": 80,
+      "metricSwitchMs": 59.19999998807907,
+      "wallMs": 22125,
+      "painted": true,
+      "scenarios": {
+        "pan.z4": {
+          "durationMs": 836,
+          "frames": 49,
+          "dropped": 1,
+          "longestFrameMs": 33.29999999999927,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z7": {
+          "durationMs": 796,
+          "frames": 47,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z10": {
+          "durationMs": 809,
+          "frames": 49,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.in": {
+          "durationMs": 1624,
+          "frames": 96,
+          "dropped": 1,
+          "longestFrameMs": 33.39999999999782,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 1,
+          "loafBlockingMs": 0
+        },
+        "zoom.out": {
+          "durationMs": 1633,
+          "frames": 96,
+          "dropped": 1,
+          "longestFrameMs": 33.30000000000291,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 1,
+          "loafBlockingMs": 0
+        },
+        "hover.sweep": {
+          "durationMs": 3781,
+          "frames": 227,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "click.sidebar": {
+          "durationMs": 2531,
+          "frames": 149,
+          "dropped": 1,
+          "longestFrameMs": 33.30000000000291,
+          "p95FrameMs": 16.80000000000291,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "metric.cycle": {
+          "durationMs": 6587,
+          "frames": 390,
+          "dropped": 5,
+          "longestFrameMs": 33.400000000001455,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0,
+          "switches": 7
+        },
+        "search.flyTo": {
+          "durationMs": 2227,
+          "frames": 128,
+          "dropped": 2,
+          "longestFrameMs": 66.60000000000582,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 1,
+          "loafBlockingMs": 23.3
+        },
+        "toggle.autoScale": {
+          "durationMs": 1763,
+          "frames": 105,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "toggle.outliers": {
+          "durationMs": 1664,
+          "frames": 99,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        }
+      },
+      "notes": []
+    },
+    {
+      "ttfb": 151,
+      "fcp": 1684,
+      "lcp": 3184,
+      "firstZipColour": 3901.600000023842,
+      "allZipColour": 12965.600000023842,
+      "hoverReady": 18060.100000023842,
+      "cls": 0.002508510762281378,
+      "tbt": 27,
+      "maxLongTask": 72,
+      "longTaskCount": 2,
+      "loafCount": 4,
+      "loafBlockingMs": 57.4,
+      "domContentLoaded": 1626.5,
+      "loadEvent": 1626.6000000238419,
+      "mainThreadResourceCount": 26,
+      "marks": {
+        "map:applyChoropleth": 26.19999998807907,
+        "store:construct": 4
+      },
+      "pinnedViewApplied": true,
+      "sourceReloads": 0,
+      "featureStateWrites": 23655,
+      "featureStateSkipped": 10116,
+      "transferTotal": 4971575,
+      "gatingBytes": 34536,
+      "gatingBytesLegacy": 0,
+      "byKind": {
+        "other": 2654344,
+        "js": 446246,
+        "css": 18529,
+        "basemap": 435189,
+        "pmtiles": 1417267
+      },
+      "requestCount": 44,
+      "heapBytes": 19463264,
+      "heapBytesAfterInteraction": 98262604,
+      "worstInteractionMs": 64,
+      "metricSwitchMs": 57.60000002384186,
+      "wallMs": 22113,
+      "painted": true,
+      "scenarios": {
+        "pan.z4": {
+          "durationMs": 837,
+          "frames": 49,
+          "dropped": 1,
+          "longestFrameMs": 33.29999999999927,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z7": {
+          "durationMs": 799,
+          "frames": 47,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z10": {
+          "durationMs": 780,
+          "frames": 47,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.in": {
+          "durationMs": 1629,
+          "frames": 97,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.out": {
+          "durationMs": 1633,
+          "frames": 95,
+          "dropped": 2,
+          "longestFrameMs": 33.30000000000291,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 1,
+          "loafBlockingMs": 0
+        },
+        "hover.sweep": {
+          "durationMs": 3780,
+          "frames": 227,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "click.sidebar": {
+          "durationMs": 2504,
+          "frames": 149,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "metric.cycle": {
+          "durationMs": 6551,
+          "frames": 392,
+          "dropped": 1,
+          "longestFrameMs": 33.400000000001455,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0,
+          "switches": 7
+        },
+        "search.flyTo": {
+          "durationMs": 2257,
+          "frames": 127,
+          "dropped": 4,
+          "longestFrameMs": 66.69999999999709,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 2,
+          "loafBlockingMs": 29.9
+        },
+        "toggle.autoScale": {
+          "durationMs": 1768,
+          "frames": 104,
+          "dropped": 1,
+          "longestFrameMs": 33.299999999995634,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "toggle.outliers": {
+          "durationMs": 1665,
+          "frames": 99,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999995634,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        }
+      },
+      "notes": []
+    },
+    {
+      "ttfb": 150.5999999642372,
+      "fcp": 1668,
+      "lcp": 3216,
+      "firstZipColour": 3900.800000011921,
+      "allZipColour": 12947.699999988079,
+      "hoverReady": 18031.099999964237,
+      "cls": 0.002508510762281378,
+      "tbt": 28,
+      "maxLongTask": 73,
+      "longTaskCount": 2,
+      "loafCount": 5,
+      "loafBlockingMs": 58.3,
+      "domContentLoaded": 1612.800000011921,
+      "loadEvent": 1613.199999988079,
+      "mainThreadResourceCount": 26,
+      "marks": {
+        "map:applyChoropleth": 24.599999964237213,
+        "store:construct": 4.599999964237213
+      },
+      "pinnedViewApplied": true,
+      "sourceReloads": 0,
+      "featureStateWrites": 23655,
+      "featureStateSkipped": 10116,
+      "transferTotal": 4971561,
+      "gatingBytes": 34536,
+      "gatingBytesLegacy": 0,
+      "byKind": {
+        "other": 2654344,
+        "js": 446246,
+        "css": 18529,
+        "basemap": 435175,
+        "pmtiles": 1417267
+      },
+      "requestCount": 44,
+      "heapBytes": 21514244,
+      "heapBytesAfterInteraction": 93312636,
+      "worstInteractionMs": 72,
+      "metricSwitchMs": 59.299999952316284,
+      "wallMs": 22081,
+      "painted": true,
+      "scenarios": {
+        "pan.z4": {
+          "durationMs": 836,
+          "frames": 49,
+          "dropped": 1,
+          "longestFrameMs": 33.39999999999782,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z7": {
+          "durationMs": 804,
+          "frames": 47,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z10": {
+          "durationMs": 806,
+          "frames": 48,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.in": {
+          "durationMs": 1625,
+          "frames": 97,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.out": {
+          "durationMs": 1633,
+          "frames": 96,
+          "dropped": 1,
+          "longestFrameMs": 33.29999999999927,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 1,
+          "loafBlockingMs": 0
+        },
+        "hover.sweep": {
+          "durationMs": 3765,
+          "frames": 226,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "click.sidebar": {
+          "durationMs": 2526,
+          "frames": 150,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "metric.cycle": {
+          "durationMs": 6578,
+          "frames": 388,
+          "dropped": 6,
+          "longestFrameMs": 33.400000000001455,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0,
+          "switches": 7
+        },
+        "search.flyTo": {
+          "durationMs": 2246,
+          "frames": 129,
+          "dropped": 2,
+          "longestFrameMs": 66.79999999999563,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 2,
+          "loafBlockingMs": 23.4
+        },
+        "toggle.autoScale": {
+          "durationMs": 1760,
+          "frames": 105,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "toggle.outliers": {
+          "durationMs": 1647,
+          "frames": 98,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        }
+      },
+      "notes": []
+    },
+    {
+      "ttfb": 151,
+      "fcp": 1680,
+      "lcp": 3216,
+      "firstZipColour": 3901.5,
+      "allZipColour": 12962.399999976158,
+      "hoverReady": 18064.099999964237,
+      "cls": 0.002508510762281378,
+      "tbt": 24,
+      "maxLongTask": 69,
+      "longTaskCount": 2,
+      "loafCount": 5,
+      "loafBlockingMs": 52.7,
+      "domContentLoaded": 1621.199999988079,
+      "loadEvent": 1621.199999988079,
+      "mainThreadResourceCount": 26,
+      "marks": {
+        "map:applyChoropleth": 25.5,
+        "store:construct": 5.199999988079071
+      },
+      "pinnedViewApplied": true,
+      "sourceReloads": 0,
+      "featureStateWrites": 23655,
+      "featureStateSkipped": 10116,
+      "transferTotal": 4971550,
+      "gatingBytes": 34536,
+      "gatingBytesLegacy": 0,
+      "byKind": {
+        "other": 2654344,
+        "js": 446246,
+        "css": 18529,
+        "basemap": 435164,
+        "pmtiles": 1417267
+      },
+      "requestCount": 44,
+      "heapBytes": 21776528,
+      "heapBytesAfterInteraction": 89988980,
+      "worstInteractionMs": 72,
+      "metricSwitchMs": 59.89999997615814,
+      "wallMs": 22111,
+      "painted": true,
+      "scenarios": {
+        "pan.z4": {
+          "durationMs": 834,
+          "frames": 49,
+          "dropped": 1,
+          "longestFrameMs": 33.19999999999709,
+          "p95FrameMs": 16.80000000000291,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z7": {
+          "durationMs": 797,
+          "frames": 47,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z10": {
+          "durationMs": 783,
+          "frames": 47,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.in": {
+          "durationMs": 1630,
+          "frames": 97,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.out": {
+          "durationMs": 1632,
+          "frames": 96,
+          "dropped": 1,
+          "longestFrameMs": 33.400000000001455,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 1,
+          "loafBlockingMs": 0
+        },
+        "hover.sweep": {
+          "durationMs": 3782,
+          "frames": 227,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "click.sidebar": {
+          "durationMs": 2528,
+          "frames": 150,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "metric.cycle": {
+          "durationMs": 6607,
+          "frames": 390,
+          "dropped": 5,
+          "longestFrameMs": 33.400000000001455,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0,
+          "switches": 7
+        },
+        "search.flyTo": {
+          "durationMs": 2227,
+          "frames": 127,
+          "dropped": 2,
+          "longestFrameMs": 66.59999999999854,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 1,
+          "loafBlockingMs": 25.9
+        },
+        "toggle.autoScale": {
+          "durationMs": 1747,
+          "frames": 104,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "toggle.outliers": {
+          "durationMs": 1679,
+          "frames": 100,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        }
+      },
+      "notes": []
+    },
+    {
+      "ttfb": 150.80000001192093,
+      "fcp": 1684,
+      "lcp": 3216,
+      "firstZipColour": 3917.300000011921,
+      "allZipColour": 12975.300000011921,
+      "hoverReady": 18074.400000035763,
+      "cls": 0.002508510762281378,
+      "tbt": 28,
+      "maxLongTask": 73,
+      "longTaskCount": 2,
+      "loafCount": 4,
+      "loafBlockingMs": 56.9,
+      "domContentLoaded": 1626.199999988079,
+      "loadEvent": 1626.5,
+      "mainThreadResourceCount": 26,
+      "marks": {
+        "map:applyChoropleth": 24.69999998807907,
+        "store:construct": 4.200000047683716
+      },
+      "pinnedViewApplied": true,
+      "sourceReloads": 0,
+      "featureStateWrites": 23655,
+      "featureStateSkipped": 10116,
+      "transferTotal": 4971546,
+      "gatingBytes": 34536,
+      "gatingBytesLegacy": 0,
+      "byKind": {
+        "other": 2654344,
+        "js": 446246,
+        "css": 18529,
+        "basemap": 435160,
+        "pmtiles": 1417267
+      },
+      "requestCount": 44,
+      "heapBytes": 21776632,
+      "heapBytesAfterInteraction": 97484872,
+      "worstInteractionMs": 72,
+      "metricSwitchMs": 58.89999997615814,
+      "wallMs": 22122,
+      "painted": true,
+      "scenarios": {
+        "pan.z4": {
+          "durationMs": 835,
+          "frames": 49,
+          "dropped": 1,
+          "longestFrameMs": 33.29999999999927,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z7": {
+          "durationMs": 796,
+          "frames": 47,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999999272,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z10": {
+          "durationMs": 802,
+          "frames": 48,
+          "dropped": 0,
+          "longestFrameMs": 16.700000000000728,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.in": {
+          "durationMs": 1624,
+          "frames": 97,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.out": {
+          "durationMs": 1630,
+          "frames": 96,
+          "dropped": 1,
+          "longestFrameMs": 33.29999999999927,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "hover.sweep": {
+          "durationMs": 3782,
+          "frames": 227,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "click.sidebar": {
+          "durationMs": 2526,
+          "frames": 151,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "metric.cycle": {
+          "durationMs": 6645,
+          "frames": 393,
+          "dropped": 5,
+          "longestFrameMs": 33.400000000001455,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 1,
+          "loafBlockingMs": 0,
+          "switches": 7
+        },
+        "search.flyTo": {
+          "durationMs": 2228,
+          "frames": 128,
+          "dropped": 2,
+          "longestFrameMs": 66.69999999999709,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 1,
+          "loafBlockingMs": 23.9
+        },
+        "toggle.autoScale": {
+          "durationMs": 1761,
+          "frames": 105,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "toggle.outliers": {
+          "durationMs": 1664,
+          "frames": 99,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        }
+      },
+      "notes": []
+    },
+    {
+      "ttfb": 150.89999997615814,
+      "fcp": 1676,
+      "lcp": 3232,
+      "firstZipColour": 3919.399999976158,
+      "allZipColour": 12982.300000011921,
+      "hoverReady": 18083.099999964237,
+      "cls": 0.002508510762281378,
+      "tbt": 46,
+      "maxLongTask": 89,
+      "longTaskCount": 2,
+      "loafCount": 4,
+      "loafBlockingMs": 75.5,
+      "domContentLoaded": 1619.3999999761581,
+      "loadEvent": 1620.199999988079,
+      "mainThreadResourceCount": 26,
+      "marks": {
+        "map:applyChoropleth": 25.100000023841858,
+        "store:construct": 4.5
+      },
+      "pinnedViewApplied": true,
+      "sourceReloads": 0,
+      "featureStateWrites": 23655,
+      "featureStateSkipped": 10116,
+      "transferTotal": 4971575,
+      "gatingBytes": 34536,
+      "gatingBytesLegacy": 0,
+      "byKind": {
+        "other": 2654344,
+        "js": 446246,
+        "css": 18529,
+        "basemap": 435189,
+        "pmtiles": 1417267
+      },
+      "requestCount": 44,
+      "heapBytes": 23040912,
+      "heapBytesAfterInteraction": 81236812,
+      "worstInteractionMs": 72,
+      "metricSwitchMs": 59,
+      "wallMs": 22133,
+      "painted": true,
+      "scenarios": {
+        "pan.z4": {
+          "durationMs": 851,
+          "frames": 49,
+          "dropped": 2,
+          "longestFrameMs": 33.400000000001455,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z7": {
+          "durationMs": 798,
+          "frames": 47,
+          "dropped": 0,
+          "longestFrameMs": 16.700000000000728,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "pan.z10": {
+          "durationMs": 803,
+          "frames": 48,
+          "dropped": 0,
+          "longestFrameMs": 16.799999999999272,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.in": {
+          "durationMs": 1628,
+          "frames": 96,
+          "dropped": 1,
+          "longestFrameMs": 33.400000000001455,
+          "p95FrameMs": 16.700000000000728,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "zoom.out": {
+          "durationMs": 1631,
+          "frames": 96,
+          "dropped": 1,
+          "longestFrameMs": 33.29999999999927,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 1,
+          "loafBlockingMs": 0
+        },
+        "hover.sweep": {
+          "durationMs": 3784,
+          "frames": 226,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "click.sidebar": {
+          "durationMs": 2526,
+          "frames": 151,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "metric.cycle": {
+          "durationMs": 6628,
+          "frames": 391,
+          "dropped": 5,
+          "longestFrameMs": 33.400000000001455,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0,
+          "switches": 7
+        },
+        "search.flyTo": {
+          "durationMs": 2257,
+          "frames": 129,
+          "dropped": 2,
+          "longestFrameMs": 66.69999999999709,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 2,
+          "loafBlockingMs": 21.2
+        },
+        "toggle.autoScale": {
+          "durationMs": 1734,
+          "frames": 103,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.700000000004366,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        },
+        "toggle.outliers": {
+          "durationMs": 1679,
+          "frames": 100,
+          "dropped": 0,
+          "longestFrameMs": 16.80000000000291,
+          "p95FrameMs": 16.799999999995634,
+          "loafCount": 0,
+          "loafBlockingMs": 0
+        }
+      },
+      "notes": []
+    }
+  ]
+}
