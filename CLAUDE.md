@@ -166,9 +166,9 @@ reliability tier. That is ~24 KB on the wire against the snapshot's ~2.5 MB.
 - Paint filenames carry a content hash, so `vite.config.ts` inlines the metric → filename map
   at build time. `index.html` can then start the manifest and paint fetches in the same tick
   instead of chaining two round trips in front of a 24 KB download.
-- `src/workers/data-processor.ts` fetches the full snapshot off the critical path, transposes
-  it into typed arrays, and posts them with a transfer list. `src/lib/zip-table.ts` holds the
-  columns and materializes a `ZipData` object only when something hovers or clicks one.
+- `src/workers/data-processor.ts` fetches snapshot packs, transposes them into typed arrays
+  and posts them with a transfer list. `src/lib/zip-table.ts` merges the columns by row and
+  materializes a `ZipData` object when something needs it.
 
 Do not reintroduce a path where the map waits on the snapshot to show colour.
 
@@ -313,7 +313,8 @@ corrects no scales at all. `_reconcile` covers those two as well as the four pri
 what makes a units change visible on the release it happens.
 
 **`SNAPSHOT_COLUMNS` in the pipeline and `FIELD_OF` in `src/lib/zip-table.ts` are two halves of
-one wire format.** Change them together.
+one wire format.** Change them together. A new column also needs a pack in `PACK_COLUMNS`
+(`src/lib/snapshot-packs.ts`); the build fails and names it until it has one.
 
 **`fitBreaks` in `src/lib/classing.ts` is the only thing allowed to re-cut class boundaries.**
 It reads the scheme and the break gate out of the manifest, so a re-cut sample reproduces the
@@ -450,8 +451,11 @@ each ZCTA from it).
 
 **Load path.** `index.html` fires the manifest and paint fetches in the same tick →
 `src/lib/manifest.ts` and `src/lib/paint-table.ts` → the map paints. Separately,
-`useDataWorker` starts `src/workers/data-processor.ts`, which fetches `zip-data.json`,
-transposes it into typed arrays, and transfers them to `src/lib/zip-table.ts`.
+`useSnapshotPacks` starts core and the selected metric when all ZIPs in view have colour,
+on a shared ZIP link or interaction, or after 15 seconds. The remaining packs follow once
+hover is ready. A metric switch requests its pack alongside its paint table. The build and
+Vite dev server cut the packs from the committed snapshot. When a pack fails, the dashboard
+fetches the full `zip-data.json` through the same worker. It checks release IDs in both paths.
 
 - `snapshot.ts` — the shape of `zip-data.json`. Column-major: `d[j]` is column `j` for every
   ZIP, not ZIP `j`'s row.

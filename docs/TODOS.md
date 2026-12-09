@@ -90,16 +90,3 @@ r/dataisbeautiful. One Show HN post, led by the first-paint story, once a write-
 is published somewhere linkable. These go out from your accounts.
 
 ---
-
-## 3. Just needs doing
-
-### 3a. Map load performance follow-up (medium)
-
-Keep the snapshot off the first-colour path in the separate snapshot change. Run the browser
-benchmark from items A and G of `docs/perf-plan-2026-12.md` and verify basemap failure,
-the shared ZIP links, and export in a browser.
-
-### 3b. Split the snapshot into browser packs (large)
-
-Item C of the plan: core, per-metric and detail packs stamped with the release ID; drop the
-three unused forecast columns from what the browser downloads.

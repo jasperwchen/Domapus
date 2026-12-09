@@ -4238,8 +4238,8 @@ the map can be tapped to pick one.
 
 ## 2026-12-07: performance plan, and its four no-risk items
 
-`docs/perf-plan-2026-12.md` measures cold load, metric switches and the data run on an M4
-with real Chrome, and ranks the fixes. The headline: on slow 4G the map is fully coloured at
+A performance plan, kept outside the repository, measured cold load, metric switches and the data run on an M4
+with real Chrome and ranked the fixes. The headline: on slow 4G the map is fully coloured at
 19.2 s and hover works at 25.2 s, because ZIP tiles wait behind the basemap and the 2.65 MB
 snapshot shares the line. That reordering is open work (TODOS 3a); the plan has the
 evidence, the rejected options (coarser tiles drop 139 to 499 ZIPs from the national view)
@@ -4263,3 +4263,52 @@ Done now, because each was known-correct and needed no measurement to choose:
   index downloads alongside the lazy chart code instead of after it.
 - **The data run caches pip downloads** (`cache: pip`, as CI already did). Install was 23 s
   of the 148 s release run and most of every 30 to 38 s nightly no-change run.
+
+## 2026-12-08: ZIP tiles load with the basemap, and the browser's data comes in packs
+
+The rest of that performance plan. Measured in real Chrome on an M4, local static
+server, national or Atlanta view, median of 3 runs:
+
+| | Before | Load order only | Load order + packs |
+|---|---:|---:|---:|
+| Slow 4G (1.6 Mbit/s, 4x CPU): first ZIP colour | ~20 s | 6.1 s | 3.9 s |
+| Slow 4G: all ZIPs in view coloured | 19.2 s | 17.4 s | 13.0 s |
+| Slow 4G: hover ready | 25.2 s | 25.1 s | 18.1 s |
+| 5 Mbit/s: first ZIP colour | ~6 s | 2.0 s | 1.3 s |
+| 5 Mbit/s: all coloured | 6.2 s | 5.6 s | 4.2 s |
+| 5 Mbit/s: hover ready | 8.1 s | 8.1 s | 5.8 s |
+
+**Load order.** The ZIP sources and layers were added in MapLibre's `load` event, which waits
+for the basemap style and every basemap tile, so ZIP tiles started at 9.2 s on slow 4G. They
+are now added at `style.load`. The painter's `isStyleLoaded()` gate (false until every tile of
+every source settles) is gone: feature state written before a tile loads is applied when it
+loads, so the map colours tile by tile instead of all at once at the end. The painted callback
+(loading veil, `map_first_colour`, switch timing) now waits for a render with the `zips`
+source loaded; without that it fired at 3.4 s, before any ZIP tile existed. A basemap
+fallback after the ZIP layers exist reinstalls them with a fresh painter and replays the
+colours. The map route chunk and maplibre are modulepreloaded (not on methodology). The
+tileset reader reuses the first 16 KB for the first leaf directory instead of re-requesting
+bytes 906-9906. Checked in Chrome with Carto blocked and with ZIP deep links.
+
+**Packs.** The 2.65 MB snapshot shared the slow line with the tiles and hover waited for all
+of it. The build (`stage-public.mjs`, and the dev server) now cuts it into packs beside the
+snapshot under `data/releases/<id>/`: core (ZIP list, place names, anchors, bounds,
+coverage, reliability, outliers; 795 KB gzipped), one per painted metric (70 to 225 KB) and
+detail (729 KB). `f_h12`, `f_sigma` and `f_tier` (137 KB) were never read and go in none.
+Cutting at build time keeps the pipeline, `zip-data.json`, the release digest, the archives
+and the goldens unchanged. Core and the current metric (992 KB for zhvi) start when the
+view is fully coloured, on a ZIP link, search, map click, export or auto-scale, or after
+15 s; the rest follow. A value whose pack has not arrived shows a placeholder, never "no
+data"; auto-scale waits for its metric's pack and export for all of them. A failed or
+mismatched pack (a PR preview reading production data from before packs) falls back to the
+full snapshot, checked in Chrome. With everything loaded the detail panel is identical to
+the old build.
+
+**Data run.** `python -m pipeline.probe` runs the upstream check after installing only
+`requests`; the full install and run happen only when upstream moved or `force_rebuild` is
+set. `PipelineError` moved to `pipeline/errors.py` so the probe imports no pyarrow. Expected
+nightly no-change runs: about 34 s to about 8 s, not yet measured on Actions.
+
+`test_reported_october_failure_is_safe_through_history_and_changes` started failing on
+2026-12-07 because its fixed October fixture passed the 120-day freshness limit; it now
+lifts the limit, since freshness has its own tests.
