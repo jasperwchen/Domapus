@@ -61,7 +61,8 @@ const size = { less: "smaller", more: "LARGER" };
 const heap = {
   ...size,
   fmt: (v) => `${(v / 1048576).toFixed(1)} MB`,
-  floor: (before) => Math.max(before / 10, 2 * 1048576),
+  // The same build twice on a GitHub runner moved heap after interaction by 18.7%.
+  floor: (before) => Math.max(before / 4, 5 * 1048576),
 };
 const count = {
   fmt: (v) => String(Math.round(v)),

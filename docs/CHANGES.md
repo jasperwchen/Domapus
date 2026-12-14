@@ -4330,8 +4330,8 @@ commit still builds with its own scripts and restores its own release history th
 faster or SLOWER, on medians of a few runs, and called a smaller download "faster". Each
 row now carries a floor and a word for its kind: 10% or 50 ms for timings, exact for bytes
 before first colour and requests (identical across all 10 runs of `perf-2026-12.json`),
-2 KB for transfer (it moved by 95 B across those runs), 10% or 2 MB for heap (18.2 to
-22.0 MB across the same runs). The headline judges speed only on LCP, first and all ZIP
+2 KB for transfer (it moved by 95 B across those runs), 25% or 5 MB for heap (see the
+noise check below). The headline judges speed only on LCP, first and all ZIP
 colour, hover ready, TBT and metric switch; the rest stay in the table. `--check` fails on a
 judged row slower past its floor, any growth in bytes before first colour, source reloads
 above 0, or an invalid result. Transfer growth is reported, not failed: features add bytes.
@@ -4344,3 +4344,12 @@ within 0.5% (LCP 3320 and 3312 ms, all ZIP colour 13115 and 13135 ms, TBT 2701 a
 invariant come from it; the frame counts it prints are software rendering and are not judged.
 
 Forks and Dependabot get a read-only token, so they get the run summary and no comment.
+
+**Noise check on GitHub.** The PR that added this (#98) runs identical app code on both
+sides, so its comment is pure runner noise. Every judged row stayed within 2.4% (TBT 7973
+and 7780 ms, all ZIP colour 16235 and 16205 ms, metric switch 149 and 146 ms), bytes before
+first colour, requests and source reloads were identical, and transfer moved by under 2 KB.
+Heap after interaction moved 18.7% (56.9 and 46.3 MB), past the first 10% or 2 MB heap
+floor, so that floor rose to 25% or 5 MB; heap is not judged, only labelled. LoAF blocking
+moved 7.4%, inside its floor. The job took 38 minutes, 37.5 of them benchmarking: about
+4.7 minutes per load against 1.85 locally, nearly all in the interaction suite.

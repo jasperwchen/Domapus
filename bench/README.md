@@ -134,7 +134,7 @@ failed check, which GitHub emails. Runs on GitHub's machines draw WebGL in softw
 frame numbers there are for spotting a jump, not for quoting.
 
 A change counts only past its row's noise floor: 10% or 50 ms for timings, exact for
-bytes before first colour and requests, 2 KB for transfer, 10% or 2 MB for heap.
+bytes before first colour and requests, 2 KB for transfer, 25% or 5 MB for heap.
 
 ## Baseline (era 3 HEAD, local, 2026-08-29)
 
