@@ -12,9 +12,11 @@ permissions:
   contents: read
   pull-requests: write
 
+# A newer push to a PR replaces its run. Pushes to main each get their own group: a shared
+# group keeps one pending run and cancels the rest, which skipped a commit's comparison.
 concurrency:
-  group: bench-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: bench-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
 
 jobs:
   benchmark:
