@@ -534,6 +534,11 @@ WebGL in software; add `--channel chrome` for frame numbers that mean anything (
 in older results was SwiftShader, gone on a real GPU). `bench/results/` is checked in, one file per measured era, so
 before/after claims stay comparable.
 
+`bench.yml` runs the same harness on every PR and every push to main, before against after on
+one runner, and posts the table (PR comment, run summary on main). Which change counts is the
+noise floor on each row of `ROWS` in `bench/compare.mjs`; `--check` fails the job when a speed
+row is slower past its floor, bytes before first colour grew, or source reloads are above 0.
+
 ## Workflows
 
 | File | Trigger | What it does |
@@ -541,6 +546,7 @@ before/after claims stay comparable.
 | `ci.yml` | PR, push to main | Two jobs: frontend (lint, `tsc -b`, vitest, `node --test` for release staging and landing pages, license-year check) and pipeline (`check_workflows.py`, pytest). |
 | `update_data.yml` | daily 18th-28th, or dispatch | The data run. Probes, builds, gates, publishes, then calls Deploy. Dispatch takes `override_diff_gate` + `override_reason` and `force_deploy`. |
 | `deploy.yml` | `workflow_call` from the data run, dispatch, push | Builds and publishes to `gh-pages`. |
+| `bench.yml` | PR, push to main | Builds before and after, benchmarks both (3 runs each), posts the comparison and fails on a regression. |
 | `preview.yml` | PR opened/updated/closed | Per-PR preview on `gh-pages`. Shares the `gh-pages-write` concurrency group with Deploy. |
 | `geometry.yml` | dispatch | Rebuilds the ZCTA tileset and verifies it. Given a `release_tag` it also cuts a `geometry-vN` release. |
 | `license_year.yml` | 1 January | Rolls the end year in `LICENSE.md`. |

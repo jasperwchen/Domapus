@@ -4312,3 +4312,35 @@ nightly no-change runs: about 34 s to about 8 s, not yet measured on Actions.
 `test_reported_october_failure_is_safe_through_history_and_changes` started failing on
 2026-12-07 because its fixed October fixture passed the 120-day freshness limit; it now
 lifts the limit, since freshness has its own tests.
+
+## 2026-12-13: every PR and push to main is benchmarked against its parent
+
+The harness only ran by hand, so a regression was found when someone thought to look.
+`bench.yml` now builds the before commit (the PR's base, or the previous main) and the
+after commit on one runner, benchmarks both, and reports: one PR comment edited in place on
+each push, or the run summary on main, where a failed check is the email.
+
+**Same harness, same runner.** The after checkout's `serve.mjs` and `run.mjs` measure both
+builds. Running each commit's own harness would make a harness change read as an app change,
+and the schema guard in `compare.mjs` would refuse the pair outright after a bump. Each
+commit still builds with its own scripts and restores its own release history through
+`npm run data:sync`, because the build refuses to run without it.
+
+**A change counts only past a noise floor.** `compare.mjs` used to call anything over 1%
+faster or SLOWER, on medians of a few runs, and called a smaller download "faster". Each
+row now carries a floor and a word for its kind: 10% or 50 ms for timings, exact for bytes
+before first colour and requests (identical across all 10 runs of `perf-2026-12.json`),
+2 KB for transfer (it moved by 95 B across those runs), 10% or 2 MB for heap (18.2 to
+22.0 MB across the same runs). The headline judges speed only on LCP, first and all ZIP
+colour, hover ready, TBT and metric switch; the rest stay in the table. `--check` fails on a
+judged row slower past its floor, any growth in bytes before first colour, source reloads
+above 0, or an invalid result. Transfer growth is reported, not failed: features add bytes.
+
+**Three runs each, interaction suite kept.** One local run in the headless shell took about
+111 s (333 s for a warm-up and two runs), most of it in the interaction suite, so five runs
+per side is 22 minutes of benchmarking at the local rate, before GitHub's slower machines. The two runs agreed
+within 0.5% (LCP 3320 and 3312 ms, all ZIP colour 13115 and 13135 ms, TBT 2701 and
+2723 ms), so three is enough. The suite stays because metric switch and the source-reload
+invariant come from it; the frame counts it prints are software rendering and are not judged.
+
+Forks and Dependabot get a read-only token, so they get the run summary and no comment.

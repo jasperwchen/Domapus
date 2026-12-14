@@ -5,7 +5,9 @@
 import { readFile } from "node:fs/promises";
 import { SCHEMA_VERSION } from "./scenarios.mjs";
 
-const files = process.argv.slice(2);
+const args = process.argv.slice(2);
+const files = args.filter((arg) => !arg.startsWith("--"));
+const check = files.length === 2 && args.includes("--check");
 if (files.length < 2) {
   console.error("need at least two result files");
   process.exit(1);
@@ -20,12 +22,13 @@ for (const f of files) {
   else results.push(r);
 }
 if (invalid.length) {
+  if (check) console.log("**Benchmark invalid**");
   console.log(`
 > **Excluded as invalid:**`);
-  for (const r of invalid) console.log(`> - \`${r.label}\` — ${r.invalidReason}`);
+  for (const r of invalid) console.log(`> - \`${r.label}\` — ${r.invalidReason ?? "marked invalid"}`);
 }
 if (results.length < 2) {
-  console.error(`
+  if (!check) console.error(`
 Only ${results.length} valid result(s); nothing to compare.`);
   process.exit(1);
 }
@@ -49,28 +52,45 @@ result for it, or compare only files that share a version.`);
   process.exit(1);
 }
 
+const time = {
+  fmt: (v) => `${Math.round(v)} ms`,
+  floor: (before) => Math.max(before / 10, 50),
+  less: "faster", more: "SLOWER",
+};
+const size = { less: "smaller", more: "LARGER" };
+const heap = {
+  ...size,
+  fmt: (v) => `${(v / 1048576).toFixed(1)} MB`,
+  floor: (before) => Math.max(before / 10, 2 * 1048576),
+};
+const count = {
+  fmt: (v) => String(Math.round(v)),
+  floor: () => 0,
+  less: "fewer", more: "MORE",
+};
 const ROWS = [
-  ["TTFB", (s) => s.ttfb?.median, (v) => `${Math.round(v)} ms`, "lower"],
-  ["FCP", (s) => s.fcp?.median, (v) => `${Math.round(v)} ms`, "lower"],
-  ["LCP", (s) => s.lcp?.median, (v) => `${Math.round(v)} ms`, "lower"],
-  ["First ZIP colour", (s) => s.firstZipColour?.median, (v) => `${Math.round(v)} ms`, "lower"],
-  ["All ZIP colour", (s) => s.allZipColour?.median, (v) => `${Math.round(v)} ms`, "lower"],
-  ["Hover ready", (s) => s.hoverReady?.median, (v) => `${Math.round(v)} ms`, "lower"],
-  ["Total Blocking Time", (s) => s.tbt?.median, (v) => `${Math.round(v)} ms`, "lower"],
-  ["Max long task", (s) => s.maxLongTask?.median, (v) => `${Math.round(v)} ms`, "lower"],
-  ["Long task count", (s) => s.longTaskCount?.median, (v) => String(Math.round(v)), "lower"],
-  ["Transfer", (s) => s.transferTotal?.median, (v) => `${(v / 1048576).toFixed(2)} MB`, "lower"],
+  ["TTFB", (s) => s.ttfb?.median, time],
+  ["FCP", (s) => s.fcp?.median, time],
+  ["LCP", (s) => s.lcp?.median, time, "speed"],
+  ["First ZIP colour", (s) => s.firstZipColour?.median, time, "speed"],
+  ["All ZIP colour", (s) => s.allZipColour?.median, time, "speed"],
+  ["Hover ready", (s) => s.hoverReady?.median, time, "speed"],
+  ["Total Blocking Time", (s) => s.tbt?.median, time, "speed"],
+  ["Max long task", (s) => s.maxLongTask?.median, time],
+  ["Long task count", (s) => s.longTaskCount?.median,
+   { ...count, floor: (before) => Math.max(before / 10, 2) }],
+  ["Transfer", (s) => s.transferTotal?.median,
+   { ...size, fmt: (v) => `${(v / 1048576).toFixed(2)} MB`, floor: () => 2048 }, "download"],
   ["Bytes before first colour", (s) => s.gatingBytes?.median,
-   (v) => `${v.toLocaleString("en-US")} B`, "lower"],
-  ["Requests", (s) => s.requestCount?.median, (v) => String(Math.round(v)), "lower"],
-  ["JS heap", (s) => s.heapBytes?.median, (v) => `${(v / 1048576).toFixed(1)} MB`, "lower"],
-  ["JS heap after interaction", (s) => s.heapBytesAfterInteraction?.median,
-   (v) => `${(v / 1048576).toFixed(1)} MB`, "lower"],
-  ["Metric switch", (s) => s.metricSwitchMs?.median, (v) => `${Math.round(v)} ms`, "lower"],
-  ["Worst interaction", (s) => s.worstInteractionMs?.median, (v) => `${Math.round(v)} ms`, "lower"],
-  ["LoAF blocking", (s) => s.loafBlockingMs?.median, (v) => `${Math.round(v)} ms`, "lower"],
-  ["CLS", (s) => s.cls?.median, (v) => v.toFixed(3), "lower"],
-  ["Source reloads (must be 0)", (s) => s.sourceReloads?.max, (v) => String(v), "lower"],
+   { ...size, fmt: (v) => `${v.toLocaleString("en-US")} B`, floor: () => 0 }, "gating"],
+  ["Requests", (s) => s.requestCount?.median, count],
+  ["JS heap", (s) => s.heapBytes?.median, heap],
+  ["JS heap after interaction", (s) => s.heapBytesAfterInteraction?.median, heap],
+  ["Metric switch", (s) => s.metricSwitchMs?.median, time, "speed"],
+  ["Worst interaction", (s) => s.worstInteractionMs?.median, time],
+  ["LoAF blocking", (s) => s.loafBlockingMs?.median, time],
+  ["CLS", (s) => s.cls?.median, { ...size, fmt: (v) => v.toFixed(3), floor: () => 0.01 }],
+  ["Source reloads (must be 0)", (s) => s.sourceReloads?.max, { ...count, fmt: String }],
 ];
 
 /** Interaction rows, rendered as their own table so the load numbers stay
@@ -98,6 +118,45 @@ const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 
 if (results.length === 2) {
   const [a, b] = results;
+  const rows = [];
+  const failures = [];
+  let faster = false, slower = false;
+  let download = "unchanged";
+  for (const [name, get, { fmt, floor, less, more }, role] of ROWS) {
+    const av = get(a.summary), bv = get(b.summary);
+    if (av == null || bv == null) continue;
+    const diff = bv - av;
+    // Decimal subtraction can put a change exactly at the floor just over it (0.04 - 0.03).
+    const changed = Math.abs(diff) - floor(av) > Number.EPSILON * Math.max(av, bv);
+    const word = !changed ? "flat" : diff < 0 ? less : more;
+    const pct = av === 0 ? null : (diff / av) * 100;
+    const percent = pct == null ? "" : `${pct > 0 ? "+" : ""}${pct.toFixed(1)}% `;
+    const factor = bv > 0 && av / bv >= 2 ? ` (${(av / bv).toFixed(1)}x)` : "";
+    rows.push(`| ${name} | ${fmt(av)} | ${fmt(bv)} | ${percent}${word}${factor} |`);
+
+    if (!changed) continue;
+    if (role === "speed") {
+      if (diff < 0) faster = true;
+      else {
+        slower = true;
+        const by = pct == null ? fmt(diff) : `${pct.toFixed(1)}%`;
+        failures.push(`${name} is ${by} slower`);
+      }
+    } else if (role === "download") {
+      download = `${(Math.abs(diff) / 1024).toFixed(1)} KB ${word.toLowerCase()}`;
+    } else if (role === "gating" && diff > 0) {
+      failures.push(`bytes before first colour grew by ${fmt(diff)}`);
+    }
+  }
+  const reloads = b.summary.sourceReloads?.max;
+  if (reloads > 0) failures.push(`source reloads reached ${reloads} (must be 0)`);
+
+  const speed = faster && slower ? "mixed" : faster ? "faster" : slower ? "slower" : "unchanged";
+  console.log(`**Speed: ${speed} · Download: ${download}**`);
+  if (check && failures.length) {
+    console.log(`\nFails: ${failures.join("; ")}.`);
+    process.exitCode = 1;
+  }
   console.log(`\n### ${esc(a.label)} → ${esc(b.label)}\n`);
   console.log(
     `Conditions: net=${a.conditions.net} cpu=${a.conditions.cpu}x ` +
@@ -108,15 +167,7 @@ if (results.length === 2) {
   }
   console.log("| Metric | Before | After | Change |");
   console.log("|---|---:|---:|---:|");
-  for (const [name, get, fmt] of ROWS) {
-    const av = get(a.summary), bv = get(b.summary);
-    if (av == null || bv == null) continue;
-    const pct = av === 0 ? null : ((bv - av) / av) * 100;
-    const arrow = pct == null ? "" : pct < -1 ? "faster" : pct > 1 ? "SLOWER" : "flat";
-    const delta = pct == null ? "—"
-      : `${pct > 0 ? "+" : ""}${pct.toFixed(1)}% ${arrow}${av / (bv || 1) >= 2 ? ` (${(av / bv).toFixed(1)}x)` : ""}`;
-    console.log(`| ${name} | ${fmt(av)} | ${fmt(bv)} | ${delta} |`);
-  }
+  for (const row of rows) console.log(row);
   const marks = new Set([...Object.keys(a.summary.marks || {}), ...Object.keys(b.summary.marks || {})]);
   if (marks.size) {
     console.log("\n| Instrumented mark | Before | After |");
@@ -134,7 +185,7 @@ if (results.length === 2) {
   );
   console.log(`| Metric | ${results.map((r) => esc(r.label)).join(" | ")} |`);
   console.log(`|---|${results.map(() => "---:").join("|")}|`);
-  for (const [name, get, fmt] of ROWS) {
+  for (const [name, get, { fmt }] of ROWS) {
     const cells = results.map((r) => {
       const v = get(r.summary);
       return v == null ? "—" : fmt(v);

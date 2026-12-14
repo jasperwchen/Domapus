@@ -1,0 +1,116 @@
+name: Performance
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths-ignore: ['**/*.md', 'docs/**', 'pipeline/**', 'tests/**', 'tree.txt']
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md', 'docs/**', 'pipeline/**', 'tests/**', 'tree.txt']
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      BEFORE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      AFTER_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: |
+          npm install -g "$(node -p "require('./package.json').packageManager")"
+          npm ci
+
+      - name: Check out the previous build and install its dependencies
+        run: |
+          git fetch --depth=1 origin "$BEFORE_SHA"
+          git worktree add --detach "$RUNNER_TEMP/before" "$BEFORE_SHA"
+          cd "$RUNNER_TEMP/before"
+          npm ci
+
+      - name: Restore release history and build both versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for dir in "$RUNNER_TEMP/before" "$GITHUB_WORKSPACE"; do
+            cd "$dir"
+            npm run data:sync
+            npm run build
+          done
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps --only-shell chromium
+
+      # Use the new server and harness for both builds so harness changes cannot skew the comparison.
+      - name: Serve and benchmark both builds
+        run: |
+          node bench/serve.mjs "$RUNNER_TEMP/before/dist" Domapus 4319 &
+          node bench/serve.mjs dist Domapus 4320 &
+          for port in 4319 4320; do
+            curl -fsS --retry 15 --retry-connrefused --retry-delay 1 --max-time 3 \
+              "http://localhost:$port/Domapus/" -o /dev/null
+          done
+
+          before="${BEFORE_SHA:0:7}"
+          after="${AFTER_SHA:0:7}"
+          if [ -n "$PR" ]; then
+            before="main-$before"
+            after="pr$PR-$after"
+          fi
+          node bench/run.mjs --url http://localhost:4319/Domapus/ --label "$before" --runs 3 --out "$RUNNER_TEMP/bench"
+          node bench/run.mjs --url http://localhost:4320/Domapus/ --label "$after" --runs 3 --out "$RUNNER_TEMP/bench"
+          echo "BEFORE_RESULT=$RUNNER_TEMP/bench/$before.json" >> "$GITHUB_ENV"
+          echo "AFTER_RESULT=$RUNNER_TEMP/bench/$after.json" >> "$GITHUB_ENV"
+
+      - name: Compare results and write the job summary
+        id: compare
+        run: |
+          report="$RUNNER_TEMP/bench.md"
+          echo '<!-- domapus-bench -->' > "$report"
+          code=0
+          node bench/compare.mjs --check "$BEFORE_RESULT" "$AFTER_RESULT" >> "$report" || code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo >> "$report"
+          echo "[Run log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)" >> "$report"
+          cat "$report" >> "$GITHUB_STEP_SUMMARY"
+
+      # Forks and Dependabot get a read-only token.
+      - name: Update the pull request comment
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.actor != 'dependabot[bot]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          report="$RUNNER_TEMP/bench.md"
+          comment=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains("<!-- domapus-bench -->"))) | .id' \
+            | sed -n '1p')
+          if [ -n "$comment" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$comment" -F body=@"$report" --silent
+          else
+            gh pr comment "$PR" --body-file "$report"
+          fi
+
+      - name: Fail on a regression or invalid benchmark
+        env:
+          CODE: ${{ steps.compare.outputs.code }}
+        run: exit "$CODE"
