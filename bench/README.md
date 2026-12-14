@@ -122,6 +122,20 @@ not present in a clone; `docs/CHANGES.md` carries the decisions that came out of
 - View pinning needs URL-state support, which not every era has. `run.mjs`
   records `pinnedViewApplied` and warns when it did not take.
 
+## On every PR and push to main
+
+`.github/workflows/bench.yml` builds the before commit (the PR's base, or the previous
+main) and the after commit, serves both, and runs this harness against each with 3 runs.
+The after checkout's harness measures both sides, so a harness change cannot pass for an
+app change. `compare.mjs --check` prints a headline (`Speed` judged on LCP, first and
+all ZIP colour, hover ready, TBT and metric switch; `Download` on transfer) and exits 1 on
+a regression. A PR gets one comment, edited on each push; main gets the run summary and a
+failed check, which GitHub emails. Runs on GitHub's machines draw WebGL in software, so
+frame numbers there are for spotting a jump, not for quoting.
+
+A change counts only past its row's noise floor: 10% or 50 ms for timings, exact for
+bytes before first colour and requests, 2 KB for transfer, 10% or 2 MB for heap.
+
 ## Baseline (era 3 HEAD, local, 2026-08-29)
 
     LCP             7016 ms   (p95 7024)
