@@ -1,0 +1,11 @@
+{
+  "last_updated_utc": "2026-12-18T02:50:23.105258+00:00",
+  "period_end": "2026-11-30",
+  "zhvi_period_end": "2026-11-30",
+  "total_zip_codes": 33771,
+  "content_changed": true,
+  "content_digest": "b0c9a0378515005a7118ae941ce39a4e1b8d1acd66f3090995d175021236f282",
+  "change_status": "compared",
+  "zip_codes_changed": 29709,
+  "data_points_changed": 816857
+}
