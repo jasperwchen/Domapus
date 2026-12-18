@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Calendar, BookOpen, List, Map as MapIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,26 @@ const GithubIcon = ({ className }: { className?: string }) => (
 );
 const BASE_PATH = import.meta.env.BASE_URL;
 
+/** Narrowest the search box gets before a link label gives up its text. */
+const SEARCH_FLOOR = 180;
+/** Label sets in the order they give way: all, then GitHub icon only, then icons only. */
+const LABEL_STEPS = ["all", "some", "none"] as const;
+
+/** Picks the most labels that fit and writes it to `data-labels`, which the label
+ *  classes read. Tries each step in one synchronous pass, so no step is ever painted. */
+function fitLabels(header: HTMLElement, actions: HTMLElement) {
+  const search = header.querySelector<HTMLElement>("[data-top-bar-search]");
+  for (const step of LABEL_STEPS) {
+    header.dataset.labels = step;
+    // The actions are right-aligned, so overflow spills off the left edge, where
+    // scrollWidth does not count it.
+    const first = actions.firstElementChild?.getBoundingClientRect().left ?? Infinity;
+    const fits = first >= actions.getBoundingClientRect().left - 0.5
+      && (!search || search.offsetWidth >= SEARCH_FLOOR);
+    if (fits) return;
+  }
+}
+
 /**
  * The header every page shares. The static landing pages copy its markup in
  * scripts/build-pages.mjs (`topBar`); change the two together.
@@ -42,12 +62,34 @@ export function TopBarShell({
   // Carry the query string so returning from methodology restores the map view.
   const { search } = useLocation();
   const { alive } = useMapPresence();
+  const headerRef = useRef<HTMLElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
 
-  // Tailwind breakpoints, not `isMobile`: this row degrades in more than two steps.
+  useLayoutEffect(() => {
+    const header = headerRef.current, actions = actionsRef.current;
+    if (!header || !actions) return;
+    fitLabels(header, actions);
+    // jsdom has no ResizeObserver.
+    if (typeof ResizeObserver === "undefined") return;
+    // Refit a frame later: changing labels inside the callback resizes an observed
+    // element and trips the browser's ResizeObserver loop error. The search box is
+    // observed because it absorbs every other width change in the row.
+    let frame = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => fitLabels(header, actions));
+    });
+    ro.observe(header);
+    const search = header.querySelector("[data-top-bar-search]");
+    if (search) ro.observe(search);
+    return () => { ro.disconnect(); cancelAnimationFrame(frame); };
+  }, []);
+
   return (
     <header
+      ref={headerRef}
       data-top-bar
-      className="flex items-center justify-between gap-3 px-3 sm:px-5 py-2 bg-dashboard-panel border-b border-dashboard-border h-14 sm:h-16"
+      className="group/bar flex items-center justify-between gap-3 px-3 sm:px-5 py-2 bg-dashboard-panel border-b border-dashboard-border h-14 sm:h-16"
     >
       <div className="flex items-center gap-3 lg:gap-5 min-w-0">
         {/* No query string: the logo is the reset, a full reload into the default view. */}
@@ -79,14 +121,14 @@ export function TopBarShell({
         {center}
       </div>
 
-      <div className="flex items-center justify-end flex-1 min-w-0 gap-2 sm:gap-3">
+      <div ref={actionsRef} className="flex items-center justify-end flex-1 min-w-0 gap-2 sm:gap-3">
         {actions}
 
         <div className="flex items-center gap-1.5 flex-shrink-0">
           {page !== "map" && (onMap ? (
             <Button variant="outline" size="sm" onClick={onMap} title="Map">
               <MapIcon className="h-4 w-4" />
-              <span className="hidden xl:inline">Map</span>
+              <span className={LABEL_LAST}>Map</span>
             </Button>
           ) : (
             // Client-side back to the map kept mounted behind this page; a full load when there
@@ -104,7 +146,7 @@ export function TopBarShell({
           <IconLink href={`${BASE_PATH}places/`} label="Places">
             <List className="h-4 w-4" />
           </IconLink>
-          <IconLink href="https://github.com/jasperwchen/Domapus" label="GitHub" external>
+          <IconLink href="https://github.com/jasperwchen/Domapus" label="GitHub" external first>
             <GithubIcon className="h-4 w-4" />
           </IconLink>
           {/* Temp ignore, DO NOT change/remove  
@@ -123,7 +165,12 @@ export function TopBarShell({
   );
 }
 
+// Phones always get icons only. Full strings so Tailwind generates them.
+const LABEL_FIRST = "hidden md:group-data-[labels=all]/bar:inline";
+const LABEL_LAST = "hidden md:group-data-[labels=all]/bar:inline md:group-data-[labels=some]/bar:inline";
+
 /** Icon plus a label shown when there is room; `title` names it at every width.
+ *  `first`: this label is the first to go when the row runs short.
  *
  *  `to`: client-side route, same tab.
  *  `href`: full page load to the map, so index.html's boot fetches run in parallel with the
@@ -133,14 +180,15 @@ type IconLinkProps = {
   label: string;
   className?: string;
   external?: boolean;
+  first?: boolean;
   children: React.ReactNode;
 } & ({ to: string; href?: never } | { href: string; to?: never });
 
-function IconLink({ label, className, external = false, children, ...dest }: IconLinkProps) {
+function IconLink({ label, className, external = false, first = false, children, ...dest }: IconLinkProps) {
   const inner = (
     <>
       {children}
-      <span className="hidden xl:inline">{label}</span>
+      <span className={first ? LABEL_FIRST : LABEL_LAST}>{label}</span>
     </>
   );
   return (
@@ -230,7 +278,8 @@ export function TopBar({
         actions={
           <>
             {!isMobile && (
-              <div className="w-full max-w-[260px] min-w-[104px] flex-shrink">
+              // 296px shows the whole placeholder beside the Search button.
+              <div data-top-bar-search className="w-full max-w-[296px] min-w-[104px] flex-shrink">
                 <SearchBox onSearch={onSearch} onSearchSubmit={onSearchSubmit} metros={metros} onMetroSearch={onMetroSearch} />
               </div>
             )}

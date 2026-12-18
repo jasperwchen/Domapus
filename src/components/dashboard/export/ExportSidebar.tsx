@@ -453,6 +453,8 @@ export function ExportSidebar({ allZipData, selectedMetric, breaks, classing = n
               <h2 className="text-base font-semibold">Export Settings</h2>
             </div>
 
+            <EmbedSection metric={selectedMetric} />
+
             <div className="p-2 md:p-3 rounded-md border bg-muted/20">
               {/* One row of four on a phone. The state and metro pickers and the notes need
                   a full row there, so they are ordered under it; on desktop they follow their
@@ -648,8 +650,6 @@ export function ExportSidebar({ allZipData, selectedMetric, breaks, classing = n
                 </div>
               </div>
             </div>
-
-            <EmbedSection metric={selectedMetric} />
           </fieldset>
 
           <div

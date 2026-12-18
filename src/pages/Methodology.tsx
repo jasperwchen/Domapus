@@ -197,7 +197,7 @@ export default function Methodology() {
         {/* Above the title, and outside `body()` on purpose: if the manifest
             fails this page renders one line of error text, and that is exactly
             when the reader most needs a way out. The header's map icon is the
-            only other exit and it carries no label below `xl`. */}
+            only other exit and it carries no label on a phone. */}
         <BackToMap className="mb-6" />
         {body()}
       </main>

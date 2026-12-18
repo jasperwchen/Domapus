@@ -101,7 +101,7 @@ export function SearchBox({ onSearch, onSearchSubmit, metros, onMetroSearch, dro
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-dashboard-text-secondary" />
         <Input
           type="text"
-          placeholder="Enter ZIP code or metro..."
+          placeholder="Enter ZIP Code or Metro..."
           value={searchValue}
           onChange={handleInputChange}
           onKeyDown={handleKeyDown}
@@ -113,7 +113,7 @@ export function SearchBox({ onSearch, onSearchSubmit, metros, onMetroSearch, dro
           aria-controls="search-suggestions"
           aria-activedescendant={listOpen ? `search-opt-${active}` : undefined}
           aria-autocomplete="list"
-          aria-label="Search for ZIP code or metro"
+          aria-label="Search for ZIP Code or Metro"
         />
         {listOpen && (
           <ul
