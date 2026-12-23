@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+
+  <!-- Restore the 404 bounce before the router mounts; it does not observe history.replaceState. -->
+  <script>
+    (function () {
+      var stored;
+      try {
+        stored = sessionStorage.getItem('spaPath');
+        if (stored) sessionStorage.removeItem('spaPath');
+      } catch (err) { return; }
+      // Stored base-relative; a leading slash is not ours, so ignore it.
+      if (!stored || stored.charAt(0) === '/') return;
+      var dir = window.location.pathname.replace(/[^/]*$/, '');
+      window.history.replaceState(null, '', dir + stored);
+    })();
+  </script>
+
+  <!-- Google Tag Manager -->
+  <script>
+    (function (w, d, s, l, i) {
+      w[l] = w[l] || [];
+      w[l].push({ "gtm.start": new Date().getTime(), event: "gtm.js" });
+      var f = d.getElementsByTagName(s)[0],
+        j = d.createElement(s),
+        dl = l != "dataLayer" ? "&l=" + l : "";
+      j.async = true;
+      j.src = "https://www.googletagmanager.com/gtm.js?id=" + i + dl;
+      f.parentNode.insertBefore(j, f);
+    })(window, document, "script", "dataLayer", "GTM-PNP9L5ZD");
+  </script>
+  <!-- End Google Tag Manager -->
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Domapus: ZIP Code Housing Data Map</title>
+  <meta name="description"
+    content="Interactive map showing ZIP-level housing data. Compare median prices, price per sqft, and days on market across 33,000+ U.S. ZIP codes.">
+  <meta name="author" content="Wei Jasper Chen" />
+
+  <link rel="canonical" href="https://jasperwchen.github.io/Domapus/" />
+  <link rel="preconnect" href="https://www.googletagmanager.com" crossorigin />
+  <link rel="preconnect" href="https://www.google-analytics.com" crossorigin />
+  <link rel="preconnect" href="https://basemaps.cartocdn.com" crossorigin />
+  <link rel="preconnect" href="https://tiles.basemaps.cartocdn.com" crossorigin />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+
+  <!-- Start both requests together. The fetch preload needs crossorigin even same-origin:
+       without it, bytes to first colour doubled (27,780 to 55,560). -->
+  <link rel="preload" href="/Domapus/data/manifest.json" as="fetch" crossorigin />
+  <script>
+    (function () {
+      var base = new URL('/Domapus/data/', document.baseURI).href;
+      var paint = JSON.parse('{"zhvi":"paint/zhvi-6a0c1a22.u8","median_sale_price":"paint/median_sale_price-96a3802f.u8","median_ppsf":"paint/median_ppsf-f410e5d1.u8","homes_sold":"paint/homes_sold-29e04083.u8","active_listings":"paint/active_listings-c8acf034.u8","median_dom":"paint/median_dom-0369854f.u8","sold_above_list":"paint/sold_above_list-191b49be.u8","months_of_supply":"paint/months_of_supply-7e51eb7f.u8"}');
+      var metric = new URLSearchParams(location.search).get('metric') || 'zhvi';
+      // Own keys only: ?metric=__proto__ must not resolve to a prototype. Report the metric
+      // actually fetched, so a fallback is never labelled with the requested name.
+      if (!Object.prototype.hasOwnProperty.call(paint, metric)) metric = 'zhvi';
+      var file = paint[metric];
+      function load(file, method) {
+        return fetch(base + file, { signal: AbortSignal.timeout(30000) }).then(function (r) {
+          if (!r.ok) throw new Error(r.status);
+          return r[method]();
+        });
+      }
+
+      if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('embed');
+
+      // Null tells consumers to fetch their own data.
+      var mapless = /\/methodology\/?$/.test(location.pathname);
+
+      var manifest = !mapless
+        ? load('manifest.json', 'json')
+        : Promise.resolve(null);
+      var unavailable = function () { return null; };
+      window.__domapusManifest = manifest.catch(unavailable);
+      window.__domapusBoot = file && !mapless
+        ? Promise.all([manifest, load(file, 'arrayBuffer')]).then(function ([manifest, paint]) {
+            if (manifest?.assets?.paint?.[metric]?.file !== file) throw new Error('Release changed');
+            return { manifest: manifest, paint: paint, metric: metric };
+          }).catch(unavailable)
+        : Promise.resolve(null);
+    })();
+  </script>
+
+  <!-- The static text in #root (scripts/build-pages.mjs) waits a second, so a normal load never flashes it. -->
+  <style>@keyframes boot{0%{visibility:hidden}}.boot{max-width:640px;margin:48px auto;padding:0 16px;font:16px/1.6 system-ui,sans-serif;animation:0s 1s both boot}.boot h1{font-size:24px;font-weight:700}.boot p{margin:12px 0}.boot a{color:#2563eb;text-decoration:underline}.boot ul{-moz-columns:3 140px;columns:3 140px}.embed .boot{display:none}</style>
+
+  <link rel="icon" href="/Domapus/Logo.svg" type="image/svg+xml" />
+  <link rel="icon" href="/Domapus/favicon.ico" type="image/x-icon" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/Domapus/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/Domapus/favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/Domapus/favicon-16x16.png" />
+  <link rel="manifest" href="/Domapus/site.webmanifest" />
+
+  <script
+    type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Domapus","url":"https://jasperwchen.github.io/Domapus/","applicationCategory":"VisualizationTool","operatingSystem":"Web Browser","description":"Monthly ZIP-code-level housing data visualization tool exploring prices and inventory trends."}</script>
+
+  <meta property="og:image" content="https://jasperwchen.github.io/Domapus/preview.png" />
+  <meta property="og:url" content="https://jasperwchen.github.io/Domapus/" />
+  <meta property="og:type" content="website" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://jasperwchen.github.io/Domapus/preview.png" />
+  <meta name="twitter:creator" content="@Jasperwchen" />
+  <meta property="og:title" content="Domapus: ZIP Code Housing Data Map">
+  <meta name="twitter:title" content="Domapus: ZIP Code Housing Data Map">
+  <meta property="og:description"
+    content="Interactive map showing ZIP-level housing data. Compare median prices, price per sqft, and days on market across 33,000+ U.S. ZIP codes.">
+  <meta name="twitter:description"
+    content="Interactive map showing ZIP-level housing data. Compare median prices, price per sqft, and days on market across 33,000+ U.S. ZIP codes.">
+  <script type="module" crossorigin src="/Domapus/assets/index-DgzCEt75.js"></script>
+  <link rel="modulepreload" crossorigin href="/Domapus/assets/rolldown-runtime-BLXQ4ufn.js">
+  <link rel="modulepreload" crossorigin href="/Domapus/assets/jsx-runtime-DcSKIrWy.js">
+  <link rel="stylesheet" crossorigin href="/Domapus/assets/index-B9NRqQ3_.css">
+  <link rel="modulepreload" crossorigin href="/Domapus/assets/Index-DA1KOeHI.js" data-map-preload>
+  <link rel="modulepreload" crossorigin href="/Domapus/assets/maplibre-Bg6Xb-eo.js" data-map-preload>
+</head>
+
+<body>
+  <!-- Google Tag Manager (noscript) -->
+  <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-PNP9L5ZD" height="0" width="0"
+      style="display: none; visibility: hidden"></iframe></noscript>
+
+  <div id="root"><div class="boot"><h1>U.S. housing market by ZIP code</h1>
+<p>Domapus maps home values, sale prices and market activity by ZIP code, with monthly data from Redfin and Zillow.</p>
+<p><a href="/Domapus/places/">All states and metro areas</a> | <a href="/Domapus/methodology/">Methodology</a></p>
+<ul><li><a href="/Domapus/state/al/">Alabama</a></li><li><a href="/Domapus/state/ak/">Alaska</a></li><li><a href="/Domapus/state/az/">Arizona</a></li><li><a href="/Domapus/state/ar/">Arkansas</a></li><li><a href="/Domapus/state/ca/">California</a></li><li><a href="/Domapus/state/co/">Colorado</a></li><li><a href="/Domapus/state/ct/">Connecticut</a></li><li><a href="/Domapus/state/de/">Delaware</a></li><li><a href="/Domapus/state/dc/">District of Columbia</a></li><li><a href="/Domapus/state/fl/">Florida</a></li><li><a href="/Domapus/state/ga/">Georgia</a></li><li><a href="/Domapus/state/hi/">Hawaii</a></li><li><a href="/Domapus/state/id/">Idaho</a></li><li><a href="/Domapus/state/il/">Illinois</a></li><li><a href="/Domapus/state/in/">Indiana</a></li><li><a href="/Domapus/state/ia/">Iowa</a></li><li><a href="/Domapus/state/ks/">Kansas</a></li><li><a href="/Domapus/state/ky/">Kentucky</a></li><li><a href="/Domapus/state/la/">Louisiana</a></li><li><a href="/Domapus/state/me/">Maine</a></li><li><a href="/Domapus/state/md/">Maryland</a></li><li><a href="/Domapus/state/ma/">Massachusetts</a></li><li><a href="/Domapus/state/mi/">Michigan</a></li><li><a href="/Domapus/state/mn/">Minnesota</a></li><li><a href="/Domapus/state/ms/">Mississippi</a></li><li><a href="/Domapus/state/mo/">Missouri</a></li><li><a href="/Domapus/state/mt/">Montana</a></li><li><a href="/Domapus/state/ne/">Nebraska</a></li><li><a href="/Domapus/state/nv/">Nevada</a></li><li><a href="/Domapus/state/nh/">New Hampshire</a></li><li><a href="/Domapus/state/nj/">New Jersey</a></li><li><a href="/Domapus/state/nm/">New Mexico</a></li><li><a href="/Domapus/state/ny/">New York</a></li><li><a href="/Domapus/state/nc/">North Carolina</a></li><li><a href="/Domapus/state/nd/">North Dakota</a></li><li><a href="/Domapus/state/oh/">Ohio</a></li><li><a href="/Domapus/state/ok/">Oklahoma</a></li><li><a href="/Domapus/state/or/">Oregon</a></li><li><a href="/Domapus/state/pa/">Pennsylvania</a></li><li><a href="/Domapus/state/ri/">Rhode Island</a></li><li><a href="/Domapus/state/sc/">South Carolina</a></li><li><a href="/Domapus/state/sd/">South Dakota</a></li><li><a href="/Domapus/state/tn/">Tennessee</a></li><li><a href="/Domapus/state/tx/">Texas</a></li><li><a href="/Domapus/state/ut/">Utah</a></li><li><a href="/Domapus/state/vt/">Vermont</a></li><li><a href="/Domapus/state/va/">Virginia</a></li><li><a href="/Domapus/state/wa/">Washington</a></li><li><a href="/Domapus/state/wv/">West Virginia</a></li><li><a href="/Domapus/state/wi/">Wisconsin</a></li><li><a href="/Domapus/state/wy/">Wyoming</a></li></ul></div></div>
+</body>
+
+</html>

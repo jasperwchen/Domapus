@@ -1,0 +1,1262 @@
+{
+  "generated_utc": "2026-12-18T02:50:23.105258+00:00",
+  "previous_content_digest": "8c26cbb11c3de39faa4cb0c18b6bf3725c465a7af7d852a078e787d7a36a34d7",
+  "redfin": {
+    "period_end": "2026-11-30",
+    "period_begin": "2026-09-01",
+    "vintage": "2026-12-03",
+    "rows": 5051587,
+    "price_quality": {
+      "max_invalid_share": 0.001,
+      "ranges": {
+        "median_sale_price": [
+          1000.0,
+          100000000.0
+        ],
+        "median_ppsf": [
+          1.0,
+          1000000.0
+        ],
+        "median_list_price": [
+          1000.0,
+          1000000000.0
+        ],
+        "median_list_ppsf": [
+          1.0,
+          1000000000.0
+        ]
+      },
+      "invalid_cells": 1252,
+      "latest_affected": [
+        {
+          "metric": "median_list_ppsf",
+          "period": "2026-11-30",
+          "observed": 26185,
+          "invalid": 3,
+          "samples": [
+            {
+              "zip": "35647",
+              "value": 0.08
+            },
+            {
+              "zip": "04985",
+              "value": 0.37
+            },
+            {
+              "zip": "58580",
+              "value": 0.13
+            }
+          ]
+        },
+        {
+          "metric": "median_list_price",
+          "period": "2026-11-30",
+          "observed": 26236,
+          "invalid": 2,
+          "samples": [
+            {
+              "zip": "35647",
+              "value": 99
+            },
+            {
+              "zip": "81649",
+              "value": 1061895997
+            }
+          ]
+        },
+        {
+          "metric": "median_ppsf",
+          "period": "2026-11-30",
+          "observed": 25292,
+          "invalid": 2,
+          "samples": [
+            {
+              "zip": "62927",
+              "value": 0.0
+            },
+            {
+              "zip": "39176",
+              "value": 0.45
+            }
+          ]
+        },
+        {
+          "metric": "median_sale_price",
+          "period": "2026-11-30",
+          "observed": 25340,
+          "invalid": 2,
+          "samples": [
+            {
+              "zip": "62927",
+              "value": 1
+            },
+            {
+              "zip": "39176",
+              "value": 800
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "zhvi": {
+    "period_end": "2026-11-30",
+    "zips": 28010,
+    "panel": {
+      "rows": 6548828,
+      "months": 321,
+      "zips": 28010,
+      "month_min": "2000-03-31",
+      "month_max": "2026-11-30",
+      "vintage": "2026-11-30",
+      "bytes": 53035109,
+      "fill_rate": 0.7284
+    }
+  },
+  "fingerprints": {
+    "redfin": "6d1f5d93fafb66d4",
+    "zhvi": "dde984d26226fa41"
+  },
+  "upstream": {
+    "redfin": {
+      "last_modified": "Sat, 12 Dec 2026 12:57:00 GMT",
+      "content_length": 2048776895
+    },
+    "zhvi": {
+      "last_modified": "Wed, 16 Dec 2026 02:16:10 GMT",
+      "content_length": 125394285
+    }
+  },
+  "panel": {
+    "periods": 177,
+    "zips": 33994,
+    "rows": 5051587
+  },
+  "coverage": {
+    "both": 26938,
+    "redfin_only": 1869,
+    "zhvi_only": 1058,
+    "no_data": 3906
+  },
+  "orphans": 830,
+  "changed": {
+    "status": "compared",
+    "zips": {
+      "total": 33771,
+      "added": 0,
+      "removed": 0,
+      "changed": 29709
+    },
+    "data_points": 816857,
+    "by_column": {
+      "zhvi": 27995,
+      "zhvi_mom": 27645,
+      "zhvi_yoy": 27607,
+      "f_h12": 27081,
+      "mlp": 26653,
+      "lppsf": 26488,
+      "dom_rse": 25511,
+      "msp_rse": 25455,
+      "mlp_yoy": 24992,
+      "lppsf_yoy": 24903,
+      "al_yoy": 24674,
+      "msp": 24347,
+      "nl_yoy": 23760,
+      "inv_yoy": 23652,
+      "ppsf_yoy": 23295,
+      "msp_yoy": 23234,
+      "ps_yoy": 22919,
+      "mos": 22886,
+      "om2_yoy": 22704,
+      "hs_yoy": 22629,
+      "ppsf": 22587,
+      "dom_yoy_d": 22565,
+      "s2l": 22484,
+      "s2l_yoy": 22482,
+      "nl": 22448,
+      "al": 22151,
+      "mos_yoy_m": 22097,
+      "om2": 21933,
+      "inv": 21642,
+      "ps": 21545,
+      "dom": 21215,
+      "hs": 21059,
+      "abv_yoy": 20550,
+      "abv": 18973,
+      "f_sigma": 11782,
+      "rel": 1464,
+      "lisa": 939,
+      "cov": 485,
+      "f_tier": 26
+    },
+    "compared_against_built_utc": "2026-11-20T22:54:52.959814+00:00"
+  },
+  "validation": {
+    "period_age_days": {
+      "redfin": 18,
+      "zhvi": 18
+    },
+    "period_gap_months": 0,
+    "columns": 49,
+    "zips": 33771
+  },
+  "changes": {
+    "lag": 12,
+    "base_period": "2025-11-30",
+    "latest_period": "2026-11-30",
+    "filled": {
+      "homes_sold": 22966,
+      "median_sale_price": 22965,
+      "median_dom": 22941,
+      "avg_sale_to_list_ratio": 22042,
+      "sold_above_list": 22966,
+      "new_listings": 23908,
+      "active_listings": 26738,
+      "inventory": 24792,
+      "pending_sales": 23256,
+      "median_list_price": 23886,
+      "median_list_ppsf": 23819,
+      "median_ppsf": 22912,
+      "months_of_supply": 21897,
+      "off_market_in_two_weeks": 23256
+    },
+    "suppressed_degenerate_base": {},
+    "reconciliation": {
+      "checked": true,
+      "period": "2026-10-31",
+      "base_period": "2025-10-31",
+      "flat_tolerance": 0.02,
+      "max_share": 0.01,
+      "feed_scale": {
+        "median_dom": 1.0,
+        "months_of_supply": 1.0
+      },
+      "scale_evidence": {
+        "median_dom": {
+          "votes": 13750,
+          "compared": 23572,
+          "status": "established",
+          "agreement": {
+            "1.0": 0.9999,
+            "100.0": 0.0
+          },
+          "tolerance": 1.5,
+          "discriminating_floor": 12.0,
+          "scale": 1.0
+        },
+        "months_of_supply": {
+          "votes": 6708,
+          "compared": 22494,
+          "status": "established",
+          "agreement": {
+            "1.0": 1.0,
+            "100.0": 0.0
+          },
+          "tolerance": 0.3,
+          "discriminating_floor": 2.4,
+          "scale": 1.0
+        }
+      },
+      "metrics": {
+        "median_sale_price": {
+          "compared": 23614,
+          "exceeded": 2,
+          "share": 8e-05,
+          "max_abs_gap": 46.28,
+          "worst_zip": "24487"
+        },
+        "median_ppsf": {
+          "compared": 23570,
+          "exceeded": 69,
+          "share": 0.00293,
+          "max_abs_gap": 23.09,
+          "worst_zip": "64841"
+        },
+        "median_list_price": {
+          "compared": 24850,
+          "exceeded": 1,
+          "share": 4e-05,
+          "max_abs_gap": 0.33,
+          "worst_zip": "65335"
+        },
+        "median_list_ppsf": {
+          "compared": 24793,
+          "exceeded": 58,
+          "share": 0.00234,
+          "max_abs_gap": 6.8,
+          "worst_zip": "64481"
+        },
+        "median_dom": {
+          "compared": 23572,
+          "exceeded": 2,
+          "share": 8e-05,
+          "max_abs_gap": 12.0,
+          "worst_zip": "57741",
+          "feed_scale": 1.0,
+          "status": "checked"
+        },
+        "months_of_supply": {
+          "compared": 22494,
+          "exceeded": 0,
+          "share": 0.0,
+          "max_abs_gap": 0.1,
+          "worst_zip": "30303",
+          "feed_scale": 1.0,
+          "status": "checked"
+        }
+      }
+    }
+  },
+  "gate": {
+    "failures": [],
+    "observed": {
+      "median_sale_price": {
+        "moved_gt_25pct": 0.12084,
+        "comparable": 24131,
+        "national_median_shift": -0.00467
+      },
+      "median_list_price": {
+        "moved_gt_25pct": 0.12443,
+        "comparable": 25082,
+        "national_median_shift": -0.01161
+      },
+      "median_ppsf": {
+        "moved_gt_25pct": 0.08803,
+        "comparable": 24084,
+        "national_median_shift": -0.00777
+      },
+      "zhvi": {
+        "moved_gt_25pct": 0.0,
+        "comparable": 27981,
+        "national_median_shift": -0.00912
+      },
+      "homes_sold": {
+        "national_total_shift": -0.09346
+      },
+      "coverage": {
+        "both": -0.00178,
+        "redfin_only": -0.0296,
+        "zhvi_only": 0.06225,
+        "no_data": 0.01113
+      }
+    },
+    "overridden": false,
+    "reason": ""
+  },
+  "snapshot": {
+    "zips": 33771,
+    "columns": 49,
+    "bytes": 10661247,
+    "payload_digest": "ac383a08d8578baf8486a6c1958e555998ae35bd2bfdf745033cf63f3f583ffc"
+  },
+  "noise": {
+    "K": 0.5579,
+    "K_lag_used": 3,
+    "K_lag": [
+      0.2362,
+      0.4047,
+      0.5579,
+      0.5784,
+      0.5964,
+      0.6054,
+      0.603
+    ],
+    "plateau_ratio": 1.0368,
+    "K_by_sample_size": {
+      "1-2": 0.5958,
+      "3-4": 0.6214,
+      "5-9": 0.6071,
+      "10-19": 0.569,
+      "20-39": 0.5337,
+      "40-79": 0.5155,
+      "80-159": 0.5178,
+      "160+": 0.5265
+    },
+    "per_metric": {
+      "median_dom": {
+        "K": 1.4637,
+        "K_lag": [
+          0.5659,
+          1.0245,
+          1.4637,
+          1.6048,
+          1.7298,
+          1.7879,
+          1.7515
+        ],
+        "plateau_ratio": 1.0964,
+        "column": "dom_rse",
+        "filled": 24834
+      },
+      "avg_sale_to_list_ratio": {
+        "K": 0.0747,
+        "K_lag": [
+          0.0293,
+          0.052,
+          0.0747,
+          0.08,
+          0.0842,
+          0.0859,
+          0.0848
+        ],
+        "plateau_ratio": 1.0714
+      }
+    },
+    "tiers": {
+      "0": 25342,
+      "1": 5509,
+      "2": 2627,
+      "3": 293
+    },
+    "reporting_zips": 24858,
+    "rankable_zips": 8429,
+    "rankable_share": 0.3391,
+    "rankable_rse": 0.1,
+    "rankable_n_implied": 32,
+    "tier_n_implied": [
+      32,
+      87,
+      195
+    ]
+  },
+  "forecast": {
+    "horizon": 12,
+    "horizons": [
+      1,
+      3,
+      6,
+      12
+    ],
+    "window_months": 36,
+    "rho_shrink": 0.5,
+    "median_rho": 0.8006,
+    "vintage": "2026-11-30",
+    "zips_forecast": 27082,
+    "tier_counts": {
+      "0": 920,
+      "2": 2072,
+      "3": 25018
+    },
+    "median_sd_h12": 0.042766,
+    "backtest": {
+      "eligibility_at_origin": true,
+      "minimum_observations": 24,
+      "coverage_by_tier": {
+        "2": {
+          "1": {
+            "observations": 60746,
+            "coverage": 0.7673
+          },
+          "3": {
+            "observations": 60750,
+            "coverage": 0.8135
+          },
+          "6": {
+            "observations": 60749,
+            "coverage": 0.8538
+          },
+          "12": {
+            "observations": 60751,
+            "coverage": 0.911
+          }
+        },
+        "3": {
+          "1": {
+            "observations": 872532,
+            "coverage": 0.7875
+          },
+          "3": {
+            "observations": 872537,
+            "coverage": 0.8034
+          },
+          "6": {
+            "observations": 872533,
+            "coverage": 0.8195
+          },
+          "12": {
+            "observations": 872533,
+            "coverage": 0.8736
+          }
+        }
+      },
+      "origins": {
+        "total": 80,
+        "calibration": 41,
+        "evaluation": 39,
+        "stride_months": 3,
+        "last_calibration": 180,
+        "first_evaluation": 192,
+        "purged": 3,
+        "effective_independent": 20
+      },
+      "eligible_zips": 25814,
+      "q": {
+        "1": {
+          "0.5": [
+            -0.683,
+            0.6498
+          ],
+          "0.8": [
+            -1.3697,
+            1.3286
+          ],
+          "0.9": [
+            -1.8393,
+            1.8043
+          ],
+          "0.95": [
+            -2.3076,
+            2.2811
+          ],
+          "0.98": [
+            -2.9668,
+            2.9672
+          ],
+          "0.99": [
+            -3.5237,
+            3.5218
+          ]
+        },
+        "3": {
+          "0.5": [
+            -2.8394,
+            2.6826
+          ],
+          "0.8": [
+            -5.783,
+            5.4658
+          ],
+          "0.9": [
+            -7.8212,
+            7.4178
+          ],
+          "0.95": [
+            -9.7934,
+            9.4
+          ],
+          "0.98": [
+            -12.5029,
+            12.201
+          ],
+          "0.99": [
+            -14.9254,
+            14.653
+          ]
+        },
+        "6": {
+          "0.5": [
+            -6.4142,
+            6.0043
+          ],
+          "0.8": [
+            -13.4773,
+            12.1877
+          ],
+          "0.9": [
+            -18.6254,
+            16.5354
+          ],
+          "0.95": [
+            -23.5922,
+            20.9514
+          ],
+          "0.98": [
+            -29.907,
+            27.0576
+          ],
+          "0.99": [
+            -35.3131,
+            32.3813
+          ]
+        },
+        "12": {
+          "0.5": [
+            -13.4545,
+            12.8982
+          ],
+          "0.8": [
+            -32.5181,
+            25.9389
+          ],
+          "0.9": [
+            -46.9264,
+            35.3275
+          ],
+          "0.95": [
+            -60.4623,
+            44.6115
+          ],
+          "0.98": [
+            -77.5514,
+            57.1952
+          ],
+          "0.99": [
+            -90.71,
+            67.8656
+          ]
+        }
+      },
+      "coverage": {
+        "nominal": 0.8,
+        "random_walk_sqrt_h": {
+          "1": 0.7798,
+          "3": 0.4207,
+          "6": 0.296,
+          "12": 0.234
+        },
+        "ar1_closed_form": {
+          "1": 0.8606,
+          "3": 0.7614,
+          "6": 0.7375,
+          "12": 0.7496
+        },
+        "empirical_quantiles": {
+          "1": 0.7861,
+          "3": 0.8041,
+          "6": 0.8217,
+          "12": 0.8761
+        }
+      },
+      "mae_log_x100": {
+        "1": 0.288,
+        "3": 1.16,
+        "6": 2.505,
+        "12": 4.576
+      },
+      "naive_mae_log_x100": {
+        "1": 0.713,
+        "3": 2.017,
+        "6": 3.735,
+        "12": 6.785
+      },
+      "mase": {
+        "1": 0.404,
+        "3": 0.575,
+        "6": 0.671,
+        "12": 0.674
+      },
+      "beats_naive": true,
+      "complete_history_zips": 11610
+    }
+  },
+  "spatial": {
+    "gated": true,
+    "gate": "rel >= 1 (rse < 10%)",
+    "n": 8429,
+    "k_shipped": 8,
+    "permutations": 999,
+    "fdr_q": 0.05,
+    "moran_I_by_k": {
+      "4": 0.7602,
+      "8": 0.7235,
+      "16": 0.6753,
+      "32": 0.6236
+    },
+    "class_counts": {
+      "ns": 6000,
+      "HH": 1228,
+      "LL": 1148,
+      "LH": 19,
+      "HL": 34
+    },
+    "lisa_median_n_by_class": {
+      "ns": 74,
+      "HH": 62,
+      "LL": 61,
+      "LH": 63,
+      "HL": 60
+    },
+    "bh_significant": 2429,
+    "raw_p_below_05": 3261,
+    "hysteresis_held": 145,
+    "held": [
+      "01748",
+      "01749",
+      "01752",
+      "02184",
+      "02190",
+      "02532",
+      "02536",
+      "02649",
+      "07003",
+      "07016",
+      "07024",
+      "07040",
+      "07042",
+      "07044",
+      "07059",
+      "07067",
+      "07203",
+      "07666",
+      "07733",
+      "10312",
+      "10598",
+      "10804",
+      "11360",
+      "11372",
+      "11432",
+      "11435",
+      "11751",
+      "13208",
+      "14211",
+      "15216",
+      "15239",
+      "16601",
+      "16602",
+      "16823",
+      "17402",
+      "17701",
+      "17821",
+      "19149",
+      "21228",
+      "22303",
+      "22306",
+      "26501",
+      "26505",
+      "27282",
+      "27850",
+      "27893",
+      "28311",
+      "28358",
+      "28551",
+      "29118",
+      "31206",
+      "31605",
+      "31632",
+      "31903",
+      "33050",
+      "33149",
+      "33469",
+      "35634",
+      "35645",
+      "36207",
+      "37218",
+      "38024",
+      "38343",
+      "40213",
+      "43028",
+      "43812",
+      "44124",
+      "45342",
+      "46214",
+      "46218",
+      "46628",
+      "46807",
+      "47710",
+      "47714",
+      "49707",
+      "50009",
+      "50310",
+      "50312",
+      "50315",
+      "50317",
+      "50320",
+      "50401",
+      "52002",
+      "52003",
+      "52761",
+      "55804",
+      "55811",
+      "59714",
+      "60025",
+      "60062",
+      "60091",
+      "60093",
+      "60466",
+      "60559",
+      "60643",
+      "62034",
+      "62269",
+      "63601",
+      "65270",
+      "65401",
+      "65613",
+      "66605",
+      "66614",
+      "67156",
+      "68132",
+      "68601",
+      "71923",
+      "72204",
+      "72205",
+      "72211",
+      "73099",
+      "75460",
+      "75503",
+      "77015",
+      "77044",
+      "77502",
+      "77520",
+      "78210",
+      "78228",
+      "78244",
+      "78250",
+      "78539",
+      "78550",
+      "78573",
+      "79414",
+      "79603",
+      "79605",
+      "80129",
+      "86004",
+      "87544",
+      "88240",
+      "91761",
+      "92509",
+      "94513",
+      "94559",
+      "94590",
+      "95376",
+      "95603",
+      "95682",
+      "96778",
+      "96825",
+      "98168",
+      "98203",
+      "98275",
+      "98311"
+    ],
+    "median_8th_neighbour_km": 15.79,
+    "bonferroni_threshold": 5.931901767706727e-06,
+    "bonferroni_attainable": false,
+    "permutations_for_bonferroni": 168579
+  },
+  "classes": 14,
+  "classing": {
+    "zhvi": {
+      "scheme": "log_equal_p1_p99",
+      "classes": 14,
+      "breaks": [
+        128315.9112,
+        157674.4343,
+        193750.1516,
+        238079.9488,
+        292552.3492,
+        359487.9681,
+        441738.3745,
+        542807.5731,
+        667001.2804,
+        819610.3557,
+        1007136.2003,
+        1237567.7284,
+        1520721.7075
+      ],
+      "class_counts": [
+        2533,
+        2023,
+        3015,
+        3778,
+        3887,
+        3775,
+        2876,
+        2198,
+        1408,
+        1007,
+        561,
+        362,
+        244,
+        329
+      ],
+      "non_null": 27996,
+      "break_population": 8428,
+      "break_gate": "rankable",
+      "bottom_class_share": 0.0905,
+      "clamped_low": 2533,
+      "clamped_high": 329
+    },
+    "median_sale_price": {
+      "scheme": "log_equal_p1_p99",
+      "classes": 14,
+      "breaks": [
+        150244.5499,
+        183463.0419,
+        224026.0148,
+        273557.3049,
+        334039.7728,
+        407894.6816,
+        498078.6267,
+        608201.8951,
+        742672.9946,
+        906875.1369,
+        1107381.7412,
+        1352219.5845,
+        1651190.1331
+      ],
+      "class_counts": [
+        2832,
+        1684,
+        2272,
+        3064,
+        3383,
+        3300,
+        2603,
+        1955,
+        1344,
+        920,
+        504,
+        374,
+        240,
+        380
+      ],
+      "non_null": 24855,
+      "break_population": 8429,
+      "break_gate": "rankable",
+      "bottom_class_share": 0.1139,
+      "clamped_low": 2832,
+      "clamped_high": 380,
+      "selection_effect": {
+        "median_price_rankable": 389699.0,
+        "median_price_excluded": 277857.0,
+        "bottom_class_share_rankable": 0.0257,
+        "bottom_class_share_excluded": 0.1592
+      }
+    },
+    "median_ppsf": {
+      "scheme": "log_equal_p1_p99",
+      "classes": 14,
+      "breaks": [
+        103.4939,
+        124.7524,
+        150.3776,
+        181.2664,
+        218.4999,
+        263.3816,
+        317.4823,
+        382.6958,
+        461.3046,
+        556.0603,
+        670.2796,
+        807.9605,
+        973.9221
+      ],
+      "class_counts": [
+        3035,
+        1952,
+        3041,
+        4053,
+        3846,
+        3017,
+        1962,
+        1310,
+        882,
+        610,
+        428,
+        242,
+        163,
+        267
+      ],
+      "non_null": 24808,
+      "break_population": 8429,
+      "break_gate": "rankable",
+      "bottom_class_share": 0.1223,
+      "clamped_low": 3035,
+      "clamped_high": 267
+    },
+    "homes_sold": {
+      "scheme": "quantile",
+      "classes": 14,
+      "breaks": [
+        1.0,
+        2.0,
+        3.0,
+        4.0,
+        6.0,
+        9.0,
+        13.0,
+        20.0,
+        29.0,
+        41.0,
+        58.0,
+        78.0,
+        110.0
+      ],
+      "class_counts": [
+        0,
+        3073,
+        2051,
+        1363,
+        2072,
+        2016,
+        1739,
+        1791,
+        1842,
+        1703,
+        1833,
+        1802,
+        1791,
+        1782
+      ],
+      "non_null": 24858,
+      "break_population": 24858,
+      "break_gate": "all_reporting",
+      "bottom_class_share": 0.0,
+      "clamped_low": 0,
+      "clamped_high": 1782
+    },
+    "active_listings": {
+      "scheme": "quantile",
+      "classes": 14,
+      "breaks": [
+        1.0,
+        3.0,
+        5.0,
+        7.0,
+        11.0,
+        16.0,
+        25.0,
+        38.0,
+        60.0,
+        88.8571,
+        129.0,
+        182.0,
+        272.2143
+      ],
+      "class_counts": [
+        0,
+        3784,
+        2155,
+        1589,
+        2313,
+        1884,
+        2187,
+        1995,
+        2076,
+        2005,
+        1956,
+        2025,
+        2016,
+        1999
+      ],
+      "non_null": 27984,
+      "break_population": 27984,
+      "break_gate": "all_reporting",
+      "bottom_class_share": 0.0,
+      "clamped_low": 0,
+      "clamped_high": 1999
+    },
+    "median_dom": {
+      "scheme": "quantile",
+      "classes": 14,
+      "breaks": [
+        20.0,
+        27.0,
+        32.0,
+        37.0,
+        41.0,
+        46.0,
+        50.0,
+        54.0,
+        59.0,
+        64.0,
+        71.0,
+        79.0,
+        91.0
+      ],
+      "class_counts": [
+        2444,
+        1560,
+        1340,
+        1487,
+        1166,
+        1663,
+        1334,
+        1274,
+        1509,
+        1355,
+        1684,
+        1552,
+        1691,
+        4775
+      ],
+      "non_null": 24834,
+      "break_population": 8429,
+      "break_gate": "rankable",
+      "bottom_class_share": 0.0984,
+      "clamped_low": 2444,
+      "clamped_high": 4775
+    },
+    "sold_above_list": {
+      "scheme": "equal_interval_0_100",
+      "classes": 14,
+      "breaks": [
+        7.1429,
+        14.2857,
+        21.4286,
+        28.5714,
+        35.7143,
+        42.8571,
+        50.0,
+        57.1429,
+        64.2857,
+        71.4286,
+        78.5714,
+        85.7143,
+        92.8571
+      ],
+      "class_counts": [
+        9855,
+        3733,
+        3198,
+        2463,
+        1850,
+        1136,
+        1227,
+        322,
+        253,
+        228,
+        85,
+        53,
+        23,
+        432
+      ],
+      "non_null": 24858,
+      "break_population": 8429,
+      "break_gate": null,
+      "bottom_class_share": 0.3965,
+      "clamped_low": 9855,
+      "clamped_high": 432
+    },
+    "months_of_supply": {
+      "scheme": "quantile",
+      "classes": 14,
+      "breaks": [
+        1.8,
+        2.3,
+        2.6,
+        2.9,
+        3.2,
+        3.5,
+        3.9,
+        4.3,
+        4.7,
+        5.1,
+        5.7,
+        6.4,
+        7.6
+      ],
+      "class_counts": [
+        2053,
+        1528,
+        1135,
+        1088,
+        784,
+        2624,
+        1289,
+        1389,
+        1066,
+        1323,
+        1575,
+        2115,
+        1348,
+        4275
+      ],
+      "non_null": 23592,
+      "break_population": 8429,
+      "break_gate": "rankable",
+      "bottom_class_share": 0.087,
+      "clamped_low": 2053,
+      "clamped_high": 4275
+    }
+  },
+  "history": {
+    "buckets": 6081,
+    "zips": 33415,
+    "periods": 177,
+    "zhvi_months": 321,
+    "series": [
+      "hs",
+      "msp",
+      "zhvi"
+    ],
+    "forecast_zips": 27082,
+    "bytes_total": 115921475,
+    "bytes_median": 19789,
+    "bytes_index": 50348,
+    "bucket_depth": 4,
+    "period_first": "2012-03-31",
+    "period_last": "2026-11-30"
+  },
+  "assets": {
+    "paint": {
+      "zhvi": {
+        "file": "paint/zhvi-6a0c1a22.u8",
+        "bytes": 100000,
+        "sha256": "6a0c1a2205b10ef6b6ecdb6bd2c784c39066f24f427f20bb929e92cb5d852427",
+        "zips_set": 27996,
+        "max_byte": 61,
+        "fade_exempt": false
+      },
+      "median_sale_price": {
+        "file": "paint/median_sale_price-96a3802f.u8",
+        "bytes": 100000,
+        "sha256": "96a3802f70f0ab5db2e639163268330e09960ce54eac5a9166ee2745c8c6e944",
+        "zips_set": 24855,
+        "max_byte": 61,
+        "fade_exempt": false
+      },
+      "median_ppsf": {
+        "file": "paint/median_ppsf-f410e5d1.u8",
+        "bytes": 100000,
+        "sha256": "f410e5d1ddfecea16bb65651bc3f2a50acd15372dd8b5332a0e3abd5360b0fdd",
+        "zips_set": 24808,
+        "max_byte": 61,
+        "fade_exempt": false
+      },
+      "homes_sold": {
+        "file": "paint/homes_sold-29e04083.u8",
+        "bytes": 100000,
+        "sha256": "29e04083d4012f71268a2dd1b95f84c96f432c066f6afcf1091037692206cdb2",
+        "zips_set": 24858,
+        "max_byte": 62,
+        "fade_exempt": false
+      },
+      "active_listings": {
+        "file": "paint/active_listings-c8acf034.u8",
+        "bytes": 100000,
+        "sha256": "c8acf034a34a7555b9905a511022fd7d4abee3391a43888361906f94f4587936",
+        "zips_set": 27984,
+        "max_byte": 62,
+        "fade_exempt": true
+      },
+      "median_dom": {
+        "file": "paint/median_dom-0369854f.u8",
+        "bytes": 100000,
+        "sha256": "0369854f6e8cf6447e27c34d8230ab4fabd62345aac49f2bdd955593ba3fa385",
+        "zips_set": 24834,
+        "max_byte": 62,
+        "fade_exempt": false
+      },
+      "sold_above_list": {
+        "file": "paint/sold_above_list-191b49be.u8",
+        "bytes": 100000,
+        "sha256": "191b49beebc9576e22998d9dbd98175ab727c8a2e77411ecd92ecdc84c37f638",
+        "zips_set": 24858,
+        "max_byte": 56,
+        "fade_exempt": false
+      },
+      "months_of_supply": {
+        "file": "paint/months_of_supply-7e51eb7f.u8",
+        "bytes": 100000,
+        "sha256": "7e51eb7f70026e690c98cb02277cb094c430f627c8a25bcc9997dc366c9c58cb",
+        "zips_set": 23592,
+        "max_byte": 62,
+        "fade_exempt": false
+      }
+    },
+    "snapshot": "releases/b0c9a0378515005a7118ae941ce39a4e1b8d1acd66f3090995d175021236f282/zip-data.json",
+    "history": "releases/b0c9a0378515005a7118ae941ce39a4e1b8d1acd66f3090995d175021236f282/history/<zip4>.json",
+    "archives": {
+      "snapshot": {
+        "file": "snapshot-b0c9a0378515005a7118ae941ce39a4e1b8d1acd66f3090995d175021236f282.json.gz",
+        "sha256": "cad2646d065b305ddc69df3d622baae4e28c4a7c2735663cb72a2e9fb4e4c26f"
+      },
+      "history": {
+        "file": "history-b0c9a0378515005a7118ae941ce39a4e1b8d1acd66f3090995d175021236f282.tar.gz",
+        "sha256": "a45e00ec7d0fa744c9021e22a82a131629fb84b901a57f5b77d75b63e592577a"
+      }
+    }
+  },
+  "release_id": "b0c9a0378515005a7118ae941ce39a4e1b8d1acd66f3090995d175021236f282",
+  "content_digest": "b0c9a0378515005a7118ae941ce39a4e1b8d1acd66f3090995d175021236f282",
+  "content_changed": true
+}
