@@ -27,8 +27,8 @@ def finalize(root: Path, manifest: dict) -> str:
     index_path = history_dir / "index.json"
     index = json.loads(index_path.read_text(encoding="utf-8"))
     index.pop("release_id", None)
-    history_hashes = {p.name: sha256(p) for p in sorted(history_dir.glob("*.json"))
-                      if p.name != "index.json"}
+    history_files = sorted(history_dir.glob("*.json"))
+    history_hashes = {p.name: sha256(p) for p in history_files if p.name != "index.json"}
     history_hashes["index.json"] = hashlib.sha256(canonical(index)).hexdigest()
     # Run diagnostics and comparisons to the previous release are not public data identity.
     metadata = {k: manifest[k] for k in (
@@ -38,8 +38,9 @@ def finalize(root: Path, manifest: dict) -> str:
     if "validation" in metadata:
         metadata["validation"] = {k: v for k, v in metadata["validation"].items()
                                   if k != "period_age_days"}
+    assets = manifest["assets"]
     identity = {"snapshot": payload_digest(snapshot), "history": history_hashes,
-                "paint": manifest["assets"]["paint"], "metadata": metadata}
+                "paint": assets["paint"], "metadata": metadata}
     digest = hashlib.sha256(canonical(identity)).hexdigest()
     snapshot["release_id"] = index["release_id"] = digest
     snapshot_path.write_bytes(canonical(snapshot))
@@ -48,8 +49,7 @@ def finalize(root: Path, manifest: dict) -> str:
     index_path.write_bytes(canonical(index))
     prefix = f"releases/{digest}"
     manifest["release_id"] = digest
-    manifest["assets"]["snapshot"] = f"{prefix}/zip-data.json"
-    manifest["assets"]["history"] = f"{prefix}/history/<zip4>.json"
+    assets.update(snapshot=f"{prefix}/zip-data.json", history=f"{prefix}/history/<zip4>.json")
 
     archives = {}
     for kind in ("snapshot", "history"):
@@ -63,12 +63,12 @@ def finalize(root: Path, manifest: dict) -> str:
                 compressed.write(canonical(archived))
             else:
                 with tarfile.open(fileobj=compressed, mode="w|") as archive:
-                    for file in sorted(history_dir.glob("*.json")):
+                    for file in history_files:
                         data = file.read_bytes()
                         info = tarfile.TarInfo(file.name)
                         info.size = len(data)
                         info.mode = 0o644
                         archive.addfile(info, io.BytesIO(data))
         archives[kind] = {"file": name, "sha256": sha256(path)}
-    manifest["assets"]["archives"] = archives
+    assets["archives"] = archives
     return digest

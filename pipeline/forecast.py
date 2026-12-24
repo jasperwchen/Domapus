@@ -1,17 +1,4 @@
-"""ZHVI 12-month forecast with calibrated intervals.
-
-Model: AR(1) on log monthly growth (measured ACF(1) = 0.91), which is a damped local trend,
-i.e. ARIMA(1,1,0) with drift. Closed form, ~14 us per ZIP; statsmodels is test-only.
-
-Interval: the AR(1) multi-step variance plus the drift-estimation term
-
-    Var(e_h)    = sigma^2 * sum_{k<h} ((1 - rho^(k+1)) / (1 - rho))^2
-    Var(mu_hat) = (sigma_g^2 / W) * (1 + rho) / (1 - rho),   sigma_g^2 = sigma^2 / (1 - rho^2)
-
-`sigma_g` is the marginal sd, not the innovation sd (5.7x apart at rho = 0.91). The shipped
-band is an empirical q[h][p] table times each ZIP's residual sigma; the random-walk and
-closed-form coverages are published alongside it.
-"""
+"""AR(1) on log ZHVI growth with purged, walk-forward calibration of interval quantiles."""
 
 import contextlib
 import logging
@@ -26,8 +13,7 @@ log = logging.getLogger(__name__)
 
 @contextlib.contextmanager
 def _all_nan_columns_ok():
-    """Silence numpy's all-NaN-column RuntimeWarnings (no ZHVI history) and nothing else.
-    `np.errstate` does not cover these; they are Python warnings."""
+    """Filter only numpy warnings caused by missing histories."""
     with warnings.catch_warnings(), np.errstate(invalid="ignore"):
         warnings.filterwarnings("ignore", "Mean of empty slice", RuntimeWarning)
         warnings.filterwarnings("ignore", "Degrees of freedom <= 0", RuntimeWarning)
@@ -39,11 +25,7 @@ RHO_MAX = 0.98          # a unit root in a per-ZIP fit is noise, not a trend
 HORIZONS = (1, 3, 6, 12)
 SHIPPED_HORIZON = 12
 
-# Tier ladder:  >= 60 obs  per-ZIP AR(1)  (3)
-#               24-59      median rho, own mu  (2)
-#               < 24       no forecast  (0)
-# Tier 1 (a metro growth path) was never implemented, so it is never assigned; collapsed
-# into tier 0 on 2026-09-12. Shortest shipped history is 31 months, so the band is empty.
+# Tier 1 has no model; under 24 observations gets tier 0.
 TIER_FULL, TIER_SHORT = 60, 24
 
 NOMINAL = 0.80
@@ -55,10 +37,7 @@ MIN_TRAIN = 60
 
 
 def fit(LZ: np.ndarray, counts: np.ndarray | None = None) -> dict:
-    """AR(1) on log growth per column. LZ: [T x Z] log level, NaN where missing.
-
-    With `counts`, ZIPs below `TIER_FULL` take the cross-sectional median rho.
-    """
+    """Shrink short histories toward the cross-sectional median rho."""
     g = np.diff(LZ, axis=0)[-W:]
     with _all_nan_columns_ok():
         mu = np.nanmean(g, axis=0)
@@ -88,7 +67,7 @@ def fit(LZ: np.ndarray, counts: np.ndarray | None = None) -> dict:
 
 
 def closed_form_sd(rho: np.ndarray, sigma: np.ndarray, h: int) -> np.ndarray:
-    """The AR(1)-on-growth h-step sd, drift-estimation term included."""
+    """Include drift-estimation variance using marginal growth variance, not innovation variance."""
     r = np.clip(rho, 0.0, RHO_MAX)
     denom = np.maximum(1.0 - r, 1e-9)
     k = np.arange(h)[:, None]
@@ -109,10 +88,8 @@ def _tier(counts: np.ndarray) -> np.ndarray:
 
 
 def backtest(LZ: np.ndarray, eligible: np.ndarray) -> dict:
-    """Walk-forward backtest. Each fold refits from scratch, including the median rho, so the
-    shrinkage target does not leak the future."""
-    T = LZ.shape[0]
-    origins = list(range(MIN_TRAIN, T - max(HORIZONS), ORIGIN_STRIDE))
+    """Refit every origin using only its own training data."""
+    origins = list(range(MIN_TRAIN, LZ.shape[0] - max(HORIZONS), ORIGIN_STRIDE))
     if len(origins) < 4:
         raise PipelineError(f"forecast: only {len(origins)} backtest origins; need at least 4")
     half = len(origins) // 2
@@ -125,10 +102,7 @@ def backtest(LZ: np.ndarray, eligible: np.ndarray) -> dict:
     tier_errors = {t: {h: [] for h in HORIZONS} for t in (2, 3)}
 
     def errors(where, keep_abs):
-        """Standardised log errors per horizon, plus absolute errors if asked."""
-        out = {h: [] for h in HORIZONS}
-        raw = {h: [] for h in HORIZONS}
-        naive = {h: [] for h in HORIZONS}
+        out, raw, naive = ({h: [] for h in HORIZONS} for _ in range(3))
         for o in where:
             counts = np.isfinite(LZ[:o]).sum(axis=0)
             m = fit(LZ[:o], counts)
@@ -146,9 +120,11 @@ def backtest(LZ: np.ndarray, eligible: np.ndarray) -> dict:
                     for tier in (2, 3):
                         mask = ok & (tiers == tier)
                         tier_errors[tier][h].append(err[mask] / sig[mask])
-        return ({h: np.concatenate(v) for h, v in out.items()},
-                {h: np.concatenate(v) for h, v in raw.items()} if keep_abs else None,
-                {h: np.concatenate(v) for h, v in naive.items()} if keep_abs else None)
+        def concatenate(samples):
+            return {h: np.concatenate(v) for h, v in samples.items()}
+
+        return (concatenate(out), concatenate(raw) if keep_abs else None,
+                concatenate(naive) if keep_abs else None)
 
     std_c, _, _ = errors(calib, keep_abs=False)
     std_e, abs_e, naive_e = errors(evaluate, keep_abs=True)
@@ -158,10 +134,11 @@ def backtest(LZ: np.ndarray, eligible: np.ndarray) -> dict:
         s = std_c[h]
         if not s.size or not std_e[h].size:
             raise PipelineError(f"forecast: no eligible calibration/evaluation data at h={h}")
-        q[h] = {}
-        for p in LEVELS:
-            lo, hi = (1.0 - p) / 2.0, 1.0 - (1.0 - p) / 2.0
-            q[h][p] = [round(float(np.quantile(s, lo)), 4), round(float(np.quantile(s, hi)), 4)]
+        q[h] = {
+            p: [round(float(np.quantile(s, edge)), 4)
+                for edge in ((1.0 - p) / 2.0, 1.0 - (1.0 - p) / 2.0)]
+            for p in LEVELS
+        }
 
     hi_n = 1.0 - (1.0 - NOMINAL) / 2.0
     z = float(np.quantile(std_c[1], hi_n))  # a normal-ish 1-step multiplier
@@ -171,14 +148,11 @@ def backtest(LZ: np.ndarray, eligible: np.ndarray) -> dict:
                 "empirical_quantiles": {}}
     for h in HORIZONS:
         s = std_e[h]
-        # 1. random walk sigma*sqrt(h)
         coverage["random_walk_sqrt_h"][h] = round(float(np.mean(np.abs(s) <= z * np.sqrt(h))), 4)
-        # 2. AR(1) closed form at the median rho
         scale = float(np.nanmedian(
             closed_form_sd(full["rho"], np.ones_like(full["sigma"]), h)
         ))
         coverage["ar1_closed_form"][h] = round(float(np.mean(np.abs(s) <= z * scale)), 4)
-        # 3. shipped empirical quantiles
         ql, qh = q[h][NOMINAL]
         coverage["empirical_quantiles"][h] = round(float(np.mean((s >= ql) & (s <= qh))), 4)
 
@@ -222,9 +196,7 @@ def backtest(LZ: np.ndarray, eligible: np.ndarray) -> dict:
     }
 
 
-
 def run(panel_path, records: dict) -> dict:
-    """Fit, backtest, and write `f_h12`, `f_sigma` and `f_tier` into `records`."""
     from . import panel
 
     months, zips, A = panel.zhvi_matrix(panel_path)
@@ -238,8 +210,7 @@ def run(panel_path, records: dict) -> dict:
     model = fit(LZ, counts)
 
     # Eligibility and shrinkage are evaluated using only observations at each origin.
-    eligible = np.ones(len(zips), dtype=bool)
-    bt = backtest(LZ, eligible)
+    bt = backtest(LZ, np.ones(len(zips), dtype=bool))
     bt["complete_history_zips"] = int((counts == len(months)).sum())
 
     hi = HORIZONS.index(SHIPPED_HORIZON)
@@ -252,8 +223,7 @@ def run(panel_path, records: dict) -> dict:
         if j is None or tiers[j] == 0 or not np.isfinite(model["f"][hi, j]):
             rec["f_sigma"] = None
             rec["f_tier"] = 0
-            for h in HORIZONS:
-                rec[f"f_h{h}"] = None
+            rec.update(dict.fromkeys(f"f_h{h}" for h in HORIZONS))
             continue
         for k, h in enumerate(HORIZONS):
             v = model["f"][k, j]

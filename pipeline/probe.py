@@ -17,7 +17,6 @@ log = logging.getLogger("pipeline")
 
 
 def read_manifest(path: Path) -> dict:
-    """The published manifest, or {} if there is none we can read."""
     if not path.exists():
         return {}
     try:
@@ -28,7 +27,6 @@ def read_manifest(path: Path) -> dict:
 
 
 def check(live_manifest: Path, *, force: bool = False) -> tuple[dict[str, dict], dict[str, str], bool]:
-    """Probe both feeds and return their details, fingerprints, and whether to stop."""
     probes = {
         label: sources.probe(url, label)
         for label, url in (("redfin", sources.REDFIN_URL), ("zhvi", sources.ZHVI_URL))
@@ -42,7 +40,6 @@ def check(live_manifest: Path, *, force: bool = False) -> tuple[dict[str, dict],
 
 
 def write_report(build: Path, stage: str, status: str, **fields) -> None:
-    """Write a stage receipt in the format the pipeline checks and uploads."""
     build.mkdir(parents=True, exist_ok=True)
     path = build / f"{stage}_report.json"
     path.write_text(
@@ -64,8 +61,8 @@ def main() -> int:
         log.error("Pipeline failed: %s", e)
         write_report(BUILD, "failure", "failed", error=str(e))
         return 1
-    fields = {"unchanged": True} if unchanged else {}
-    write_report(BUILD, "s0_probe", "ok", probes=probes, fingerprints=fingerprints, **fields)
+    write_report(BUILD, "s0_probe", "ok", probes=probes, fingerprints=fingerprints,
+                 **({"unchanged": True} if unchanged else {}))
     return 0
 
 

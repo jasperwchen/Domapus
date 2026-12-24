@@ -11,7 +11,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from .contracts import PipelineError, assert_monthly_axis
+from .contracts import PipelineError, assert_monthly_axis, require
 
 log = logging.getLogger(__name__)
 
@@ -25,29 +25,21 @@ PANEL_SCHEMA = pa.schema([
 
 
 def read(content: bytes) -> tuple[pd.DataFrame, list[str]]:
-    """Parse once; S2 and S3 share the frame. Returns (frame indexed by ZIP, sorted date columns)."""
     df = pd.read_csv(BytesIO(content), dtype={"RegionName": str})
-    if "RegionName" not in df.columns:
-        raise PipelineError("Zillow CSV missing 'RegionName' column — schema drift")
+    require("RegionName" in df.columns, "Zillow CSV missing 'RegionName' column — schema drift")
 
     date_cols = sorted(c for c in df.columns if DATE_COL.match(c))
-    if not date_cols:
-        raise PipelineError("Zillow CSV has no date columns — schema drift")
+    require(bool(date_cols), "Zillow CSV has no date columns — schema drift")
     assert_monthly_axis(date_cols, "Zillow CSV")
 
     zips = df["RegionName"].astype(str).str.zfill(5)
-    if zips.duplicated().any():
-        raise PipelineError("Zillow CSV: RegionName is not unique — declared grain violated")
+    require(not zips.duplicated().any(), "Zillow CSV: RegionName is not unique — declared grain violated")
 
     return df[date_cols].set_axis(pd.Index(zips, name="zip"), axis=0), date_cols
 
 
 def write_panel(frame: pd.DataFrame, date_cols: list[str], panel_path: Path) -> dict:
-    """Every ZHVI month per ZIP, long format, non-null only.
-
-    Zillow overwrites history in place, so this is a current-vintage view and any backtest
-    on it is optimistic; the vintage is recorded with every result.
-    """
+    """Backtests use current-vintage history because Zillow overwrites prior months."""
     long = frame.stack().rename("zhvi").reset_index()
     long.columns = ["zip", "month", "zhvi"]
     long = long[long["zhvi"].notna()]
@@ -78,7 +70,6 @@ def write_panel(frame: pd.DataFrame, date_cols: list[str], panel_path: Path) -> 
 
 
 def process(frame: pd.DataFrame, date_cols: list[str]) -> tuple[dict, str]:
-    """Returns ({zip: {zhvi, zhvi_mom, zhvi_yoy}}, newest month)."""
     assert_monthly_axis(date_cols, "Zillow CSV")
     if len(date_cols) < 13:
         raise PipelineError(
@@ -105,8 +96,7 @@ def process(frame: pd.DataFrame, date_cols: list[str]) -> tuple[dict, str]:
         for zip_code, z, m, y in zip(three.index, level, mom, yoy)
     }
 
-    if not results:
-        raise PipelineError("Zillow processing produced no records")
+    require(bool(results), "Zillow processing produced no records")
     log.info("Zillow: %s ZIPs (period %s)", f"{len(results):,}", curr)
     return results, curr
 

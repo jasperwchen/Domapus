@@ -1,12 +1,4 @@
-"""Stage driver.
-
-    python -m pipeline                          # download, build into build/
-    python -m pipeline --redfin-csv path.csv    # reuse a local copy, skip the 1.33 GB GET
-    python -m pipeline --zhvi-csv path.csv
-
-Nothing here writes `public/data/`. Each stage writes `build/` plus a
-`build/<stage>_report.json` receipt; publishing copies a verified build.
-"""
+"""Stage driver. Stages write verified artifacts and receipts to build/; publishing is separate."""
 
 import argparse
 import json
@@ -35,8 +27,13 @@ GATE_BASELINE = ROOT / "tests" / "baselines" / "diff_gate.json"
 log = logging.getLogger("pipeline")
 
 
-def _report(stage: str, status: str, **fields) -> None:
+def _report(stage: str, status: str, **fields) -> dict:
     probe.write_report(BUILD, stage, status, **fields)
+    return fields
+
+
+def _stage(stage, function, *args, **kwargs):
+    return _report(stage, "ok", **function(*args, **kwargs))
 
 
 def _require(stage: str) -> dict:
@@ -59,7 +56,6 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
     for old in BUILD.glob("*_report.json"):
         old.unlink()
 
-    # --- S0 PROBE ----------------------------------------------------------
     # HEAD + 1 MB shape probe (~0.2 s). Unchanged fingerprint exits 0 without downloading.
     probes: dict[str, dict] = {}
     fingerprints: dict[str, str] = {}
@@ -80,15 +76,13 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
                 binding.aliased, binding.missing_yoy,
             )
     # Local inputs must not inherit fingerprints that would suppress the next upstream update.
-    if redfin_csv is not None:
-        fingerprints.pop("redfin", None)
-    if zhvi_csv is not None:
-        fingerprints.pop("zhvi", None)
+    for source, local in (("redfin", redfin_csv), ("zhvi", zhvi_csv)):
+        if local is not None:
+            fingerprints.pop(source, None)
     _report("s0_probe", "ok", probes=probes, fingerprints=fingerprints)
 
     tmpdir = None
     try:
-        # --- S1 ACQUIRE ----------------------------------------------------
         # Downloads to a temp dir outside the working tree, removed in `finally`.
         if redfin_csv is None:
             tmpdir = Path(tempfile.mkdtemp(dir=os.environ.get("RUNNER_TEMP") or None))
@@ -114,8 +108,6 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
         _report("s1_acquire", "ok",
                 redfin_bytes=redfin_csv.stat().st_size, zhvi_bytes=len(zhvi_bytes))
 
-        # --- S2 INGEST + PANELS --------------------------------------------
-        # Full panels, not just the latest period: the statistics stages need history.
         _require("s1_acquire")
         panel_path = BUILD / "panel.parquet"
         zhvi_panel_path = BUILD / "zhvi-panel.parquet"
@@ -130,7 +122,6 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
         if tmpdir is not None:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
-    # --- S3 ASSEMBLE -------------------------------------------------------
     _require("s2_ingest")
     redfin_records = redfin.latest_records(latest_rows)
     zhvi_records, zhvi_period = zhvi.process(zhvi_frame, zhvi_months)
@@ -149,8 +140,8 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
         (r.get("period_begin") for r in redfin_records.values() if r.get("period_begin")), None
     )
 
-    _report("s3_assemble", "ok", coverage={k: coverage[k] for k in serialize.COVERAGE},
-            validation=validation, changes=changes_report)
+    assembled = _report("s3_assemble", "ok", coverage={k: coverage[k] for k in serialize.COVERAGE},
+                        validation=validation, changes=changes_report)
 
     live_payload = serialize.read_live(LIVE_SNAPSHOT)
     # Only what the gate and LISA hysteresis read, not all fifty columns.
@@ -158,33 +149,24 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
         live_payload, keys={*gate.GATED, "homes_sold", "lisa"},
     )
 
-    # --- S4 GATE ------------------------------------------------------------
     # Gate before generating publishable artifacts; earlier stages write working files only.
     _require("s3_assemble")
     live_manifest = probe.read_manifest(LIVE_MANIFEST)
     live_coverage = live_manifest.get("coverage")
     # File on disk but empty decode = corrupt/stale format; fail closed (see gate.live_expected).
-    gate_report = gate.gate(
-        records, live, gate.load_thresholds(GATE_BASELINE),
-        coverage={k: coverage[k] for k in serialize.COVERAGE},
+    gate_report = _stage(
+        "s4_gate", gate.gate, records, live, gate.load_thresholds(GATE_BASELINE),
+        coverage=assembled["coverage"],
         live_coverage=live_coverage,
         override=override_gate, reason=override_reason,
         live_expected=LIVE_SNAPSHOT.exists(),
     )
-    _report("s4_gate", "ok", **gate_report)
 
-    # --- S5 NOISE -----------------------------------------------------------
-    # `rel` gates the break population (S6) and is half of the paint byte (S7).
     _require("s4_gate")
-    noise_report = noise.measure(panel_path, records)
-    _report("s5_noise", "ok", **noise_report)
+    noise_report = _stage("s5_noise", noise.measure, panel_path, records)
 
-    # --- S5b FORECAST -------------------------------------------------------
-    forecast_report = forecast.run(zhvi_panel_path, records)
-    _report("s5b_forecast", "ok", **forecast_report)
+    forecast_report = _stage("s5b_forecast", forecast.run, zhvi_panel_path, records)
 
-    # --- S5c SPATIAL --------------------------------------------------------
-    # LISA over the rankable set only; needs `rel` from S5. Fills `lisa`.
     _require("s5_noise")
     live_lisa = {z: r["lisa"] for z, r in live.items() if r.get("lisa") is not None}
     # Previous holds must expire; absent hold metadata disables carry-forward.
@@ -192,16 +174,13 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
         live_lisa, live_manifest.get("spatial", {}).get("held"),
         live_manifest.get("redfin", {}).get("period_end"), redfin_period,
     )
-    spatial_report = spatial.run(records, previous_lisa, previously_held)
-    _report("s5c_spatial", "ok", **spatial_report)
+    spatial_report = _stage("s5c_spatial", spatial.run, records, previous_lisa, previously_held)
 
-    # --- S6 CLASSIFY --------------------------------------------------------
     _require("s5_noise")
     class_report = classify.compute(records)
     classify.assign(records, class_report["breaks"])
     _report("s6_classify", "ok", **class_report)
 
-    # --- S7 PAINT -----------------------------------------------------------
     # The cross-artifact assertion keeps the map and the detail panel in agreement.
     _require("s6_classify")
     paint_dir = BUILD / "paint"
@@ -211,14 +190,11 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
     paint.assert_files_match_classes(records, paint_assets, paint_dir)
     _report("s7_paint", "ok", assets=paint_assets)
 
-    # --- S8 HISTORY ---------------------------------------------------------
-    # Per-ZIP series bucketed by ZIP4, fetched on click; off the critical path.
     _require("s5b_forecast")
-    history_report = history.write(
-        panel_path, zhvi_panel_path, records, BUILD / "history",
+    history_report = _stage(
+        "s8_history", history.write, panel_path, zhvi_panel_path, records, BUILD / "history",
         forecast_report["backtest"]["q"],
     )
-    _report("s8_history", "ok", **history_report)
 
     # After S5c: earlier, the statistics columns are empty and every ZIP reads as changed.
     encoded = serialize.encode_columns(records)
@@ -238,7 +214,6 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
                      for m, c in class_report["classing"].items()},
     }, encoded)
 
-    # Compare content digests for publication; absent prior identity means changed.
     live_digest = live_manifest.get("content_digest")
 
     manifest = {
@@ -261,21 +236,18 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
         "upstream": {k: {"last_modified": v.get("last_modified"),
                          "content_length": v.get("content_length")}
                      for k, v in probes.items()},
-        "panel": {"periods": panel_report["periods"], "zips": panel_report["zips"],
-                  "rows": panel_report["rows"]},
-        "coverage": {k: coverage[k] for k in serialize.COVERAGE},
+        "panel": {k: panel_report[k] for k in ("periods", "zips", "rows")},
+        "coverage": assembled["coverage"],
         "orphans": coverage["orphans"],
         "changed": {**change_report, "compared_against_built_utc": prev_ts},
         "validation": validation,
         "changes": changes_report,
         "gate": gate_report,
         "snapshot": written,
-        # `assets.paint` is what vite.config.ts inlines into index.html at build time.
         "noise": noise_report,
         "forecast": forecast_report,
         "spatial": spatial_report,
-        "classes": class_report["classes"],
-        "classing": class_report["classing"],
+        **{k: class_report[k] for k in ("classes", "classing")},
         "history": history_report,
         "assets": {"paint": paint_assets, "snapshot": "zip-data.json",
                    "history": "history/<zip4>.json"},
@@ -284,14 +256,11 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
     digest = finalize(BUILD, manifest)
     content_changed = live_digest is None or digest != live_digest
     manifest.update(content_digest=digest, content_changed=content_changed)
-    (BUILD / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    (BUILD / "orphans.json").write_text(
-        json.dumps({"count": coverage["orphans"], "zips": coverage["orphan_zips"]}, indent=2),
-        encoding="utf-8",
-    )
-    # Frontend reads the dates; the workflow gates commit and deploy on `content_changed`.
-    (BUILD / "last_updated.json").write_text(
-        json.dumps({
+    metadata = {
+        "manifest.json": manifest,
+        "orphans.json": {"count": coverage["orphans"], "zips": coverage["orphan_zips"]},
+        # The workflow gates publication on content_changed; the frontend reads the dates.
+        "last_updated.json": {
             "last_updated_utc": now,
             "period_end": redfin_period,
             "zhvi_period_end": zhvi_period,
@@ -301,9 +270,10 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
             "change_status": change_report["status"],
             "zip_codes_changed": change_report["zips"]["changed"],
             "data_points_changed": change_report["data_points"],
-        }, indent=2),
-        encoding="utf-8",
-    )
+        },
+    }
+    for name, payload in metadata.items():
+        (BUILD / name).write_text(json.dumps(payload, indent=2), encoding="utf-8")
     log.info(
         "Build complete: %s ZIPs, %s; content %s (%s); %s",
         f"{len(records):,}", _change_summary(change_report),
@@ -313,7 +283,6 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
 
 
 def _change_summary(report: dict) -> str:
-    """One line a human can read without opening the manifest."""
     if report["status"] != serialize.DIFF_COMPARED:
         return f"{report['status']} ({report.get('note', '')})"
     z, top = report["zips"], list(report["by_column"])[:3]

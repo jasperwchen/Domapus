@@ -1,22 +1,5 @@
-"""Regenerate `tests/golden/*.json` from a real pipeline build.
-
-The goldens are the cross-language contract: Python writes the bytes, TypeScript
-reads them, and a wire-format change that breaks the contract fails on both sides
-rather than neither. They were checked in by hand with no producer, which made a
-class-count change a hand-editing job on 48 ZIPs times 9 metrics.
-
-WHAT THIS PRESERVES. The ZIP selection, the columns and every value come straight
-out of the existing fixture — they were chosen to cover the cases that actually
-break (leading-zero ZIPs, a real 0, a null, a top-tier ZIP that exercises the
-maximum legal byte) and nothing here is clever enough to re-choose them. Only the
-class-dependent parts are recomputed: `classes`, `breaks`, and the paint bytes.
-
-WHERE THE BREAKS COME FROM. `build/zip-data.json`, the full snapshot of a real
-run, so the boundaries are the national ones a reader would actually see. Cutting
-breaks over the 48 fixture ZIPs would produce a scale no release ever used.
-
-    python scripts/make_golden.py            # report the diff, write nothing
-    python scripts/make_golden.py --write
+"""Recompute class-dependent goldens from the full build; keep the selected ZIPs and wire values.
+Use --write to save the fixtures.
 """
 
 import argparse
@@ -79,18 +62,11 @@ def main() -> int:
         PAINTED_SHORT[long]: edges for long, edges in result["breaks"].items()
     }
 
-    # The encoder, not a reimplementation of it. Slicing a full table keeps the
-    # fixture's bytes byte-identical to what a release would publish.
-    # Keyed by the LONG metric name, which is what `golden.test.ts` looks up.
-    # `snapshot.breaks` is keyed short, because that is what the frontend reads
-    # off the wire. The two fixtures genuinely use different naming and swapping
-    # one for the other reads as an empty fixture rather than an error.
+    # Paint keys are long metric names; snapshot break keys are short wire names.
     bytes_by_metric = {}
     for long in PAINTED_SHORT:
         table = paint.encode(records, long)
-        bytes_by_metric[long] = {
-            z: table[int(z)] for z in fixture_zips if table[int(z)]
-        }
+        bytes_by_metric[long] = {z: table[int(z)] for z in fixture_zips if table[int(z)]}
 
     new_paint = {
         "note": old_paint["note"],
@@ -110,11 +86,10 @@ def main() -> int:
         print("\nnothing written; pass --write")
         return 0
 
-    (GOLDEN / "snapshot_50.json").write_text(
-        json.dumps(snapshot, indent=1) + "\n", encoding="utf8")
-    (GOLDEN / "paint_50.json").write_text(
-        json.dumps(new_paint, indent=1) + "\n", encoding="utf8")
-    print(f"\nwrote {GOLDEN / 'snapshot_50.json'}\nwrote {GOLDEN / 'paint_50.json'}")
+    print()
+    for name, fixture in [("snapshot_50.json", snapshot), ("paint_50.json", new_paint)]:
+        (GOLDEN / name).write_text(json.dumps(fixture, indent=1) + "\n", encoding="utf8")
+        print(f"wrote {GOLDEN / name}")
     return 0
 
 

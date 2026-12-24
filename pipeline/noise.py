@@ -1,17 +1,4 @@
-"""Sampling noise of a ZIP's median sale price, and the reliability tier it implies.
-
-    se(log median) = 1.2533 * sd(log price) / sqrt(n) = K / sqrt(n)
-
-K is fitted from the panel: compare each period's log median with the mean of the periods
-`lag` before and after, standardise by the independent-sampling prediction, take a MAD
-scale. Local trend cancels; sampling noise remains.
-
-Lag 3 because Redfin's window is a rolling three months: consecutive rows share
-transactions (rho1 ~0.70), which at lag 1 recovers only ~43% of K. Lag 3 shares none, and
-lag 4 plateaus with it; `calibrate()` reports that ratio.
-
-The tier describes the transaction sample, so it is metric-invariant (paint byte nibble).
-"""
+"""Estimate median sampling noise as K / sqrt(n). Lag 3 avoids shared transactions."""
 
 import logging
 
@@ -26,15 +13,13 @@ log = logging.getLogger(__name__)
 # MAD -> sd under normality.
 MAD_TO_SD = 1.4826
 
+# Lag 1 recovers only about 43% of K because consecutive rows share transactions (rho1 about 0.70).
 LAG_USED = 3
 LAG_SWEEP = range(1, 8)
 
-# rse edges: >= 10% tier 0, 6-10% tier 1, 4-6% tier 2, < 4% tier 3. Implied sample sizes
-# move with K and are reported per release (`tier_n_implied`), not written here.
+# Implied sample sizes move with K each release.
 TIER_EDGES = (0.10, 0.06, 0.04)
 
-# Rankable = rse < 10% (`rel >= 1`): who sets class breaks, who is LISA-eligible, and the
-# coverage headline. An rse threshold, not "n >= 30": that only held for an older K.
 RANKABLE_RSE = TIER_EDGES[0]
 
 # K(lag 4)/K(lag 3) above this means the filter is measuring trend, not noise.
@@ -42,36 +27,44 @@ PLATEAU_MAX = 1.15
 
 
 def _pivot(panel_path, column: str, index) -> np.ndarray:
-    """One panel column as a dense [T x Z] float array, reading only three columns."""
     periods, zips = index
     tbl = pq.read_table(panel_path, columns=["zip", "period_end", column])
     return panel.dense(tbl, "period_end", "zip", column, periods, zips)
 
 
 def panel_index(panel_path) -> tuple[list[str], list[str]]:
-    """(periods oldest-first, zips sorted). The axes every pivot shares."""
     keys = pq.read_table(panel_path, columns=["zip", "period_end"])
     return panel.axis(keys, "period_end"), panel.axis(keys, "zip")
 
 
-def calibrate_K(L: np.ndarray, N: np.ndarray, lag: int) -> float:
-    """Robust scale of the standardised high-pass residual.
-
-    L: [T x Z] log median sale price, NaN where missing.
-    N: [T x Z] homes sold, NaN or 0 where missing.
-    """
+def _residuals(L, N, lag):
     d = L[lag:-lag] - 0.5 * (L[: -2 * lag] + L[2 * lag :])
     with np.errstate(divide="ignore", invalid="ignore"):
         w = np.sqrt(1.0 / N[lag:-lag] + 0.25 / N[: -2 * lag] + 0.25 / N[2 * lag :])
-        s = (d / w).ravel()
+        return d / w
+
+
+def _mad_scale(values):
+    return float(MAD_TO_SD * np.median(np.abs(values - np.median(values))))
+
+
+def calibrate_K(L: np.ndarray, N: np.ndarray, lag: int) -> float:
+    s = _residuals(L, N, lag).ravel()
     s = s[np.isfinite(s)]
     if s.size == 0:
         raise PipelineError(f"noise: lag {lag} left no finite residuals to fit K on")
-    return float(MAD_TO_SD * np.median(np.abs(s - np.median(s))))
+    return _mad_scale(s)
+
+
+def _lag_report(ks, k, plateau, **fields):
+    return {
+        "K": round(k, 4), **fields,
+        "K_lag": [round(value, 4) for value in ks],
+        "plateau_ratio": round(plateau, 4),
+    }
 
 
 def calibrate(L: np.ndarray, N: np.ndarray) -> dict:
-    """The lag sweep, the shipped K, and the plateau ratio that justifies it."""
     ks = [calibrate_K(L, N, lag) for lag in LAG_SWEEP]
     k_used = ks[LAG_USED - 1]
     plateau = ks[LAG_USED] / k_used
@@ -90,23 +83,13 @@ def calibrate(L: np.ndarray, N: np.ndarray) -> dict:
             "removing", plateau, PLATEAU_MAX,
         )
 
-    return {
-        "K": round(k_used, 4),
-        "K_lag_used": LAG_USED,
-        "K_lag": [round(k, 4) for k in ks],
-        "plateau_ratio": round(plateau, 4),
-        "K_by_sample_size": buckets,
-    }
+    return {**_lag_report(ks, k_used, plateau, K_lag_used=LAG_USED), "K_by_sample_size": buckets}
 
 
 def _k_by_sample_size(L: np.ndarray, N: np.ndarray) -> dict:
-    """K per sample-size bucket. Thin buckets carry a higher K, so one pooled K makes error
-    bars too narrow exactly where they should be widest (a stated limitation)."""
+    """Thin samples have higher K, so a pooled K understates their error."""
     lag = LAG_USED
-    d = L[lag:-lag] - 0.5 * (L[: -2 * lag] + L[2 * lag :])
-    with np.errstate(divide="ignore", invalid="ignore"):
-        w = np.sqrt(1.0 / N[lag:-lag] + 0.25 / N[: -2 * lag] + 0.25 / N[2 * lag :])
-        s = d / w
+    s = _residuals(L, N, lag)
     n = N[lag:-lag]
 
     out = {}
@@ -114,18 +97,15 @@ def _k_by_sample_size(L: np.ndarray, N: np.ndarray) -> dict:
         m = (n >= lo) & np.isfinite(s) if hi is None else (n >= lo) & (n < hi) & np.isfinite(s)
         v = s[m]
         label = f"{lo}+" if hi is None else f"{lo}-{hi - 1}"
-        out[label] = round(float(MAD_TO_SD * np.median(np.abs(v - np.median(v)))), 4) \
-            if v.size else None
+        out[label] = round(_mad_scale(v), 4) if v.size else None
     return out
 
 
 def rankable(rec: dict) -> bool:
-    """Tier 1 or better: the gate for ranking, classing and spatial statistics."""
     return (rec.get("rel") or 0) >= 1
 
 
 def tier_of(rse: float | None) -> int:
-    """0 low .. 3 high. No sale sample (e.g. listings with no sales) is tier 0."""
     if rse is None:
         return 0
     for tier, edge in enumerate(TIER_EDGES):  # 0.10, 0.06, 0.04
@@ -140,11 +120,7 @@ PER_METRIC = ("median_dom", "avg_sale_to_list_ratio")
 RSE_COLUMN = {"median_dom": "dom_rse"}
 
 
-def measure_per_metric(panel_path, records: dict, index) -> dict:
-    """Fit K for `PER_METRIC` and write their `*_rse` columns."""
-    counts = _pivot(panel_path, "homes_sold", index)
-    N = np.where(counts > 0, counts, np.nan)
-
+def measure_per_metric(panel_path, records: dict, index, N: np.ndarray) -> dict:
     out = {}
     for metric in PER_METRIC:
         values = _pivot(panel_path, metric, index)
@@ -152,11 +128,7 @@ def measure_per_metric(panel_path, records: dict, index) -> dict:
             L = np.log(np.where(values > 0, values, np.nan))
         ks = [calibrate_K(L, N, lag) for lag in LAG_SWEEP]
         k = ks[LAG_USED - 1]
-        out[metric] = {
-            "K": round(k, 4),
-            "K_lag": [round(v, 4) for v in ks],
-            "plateau_ratio": round(ks[LAG_USED] / k, 4),
-        }
+        out[metric] = _lag_report(ks, k, ks[LAG_USED] / k)
 
         column = RSE_COLUMN.get(metric)
         if column is None:
@@ -180,7 +152,6 @@ def measure_per_metric(panel_path, records: dict, index) -> dict:
 
 
 def measure(panel_path, records: dict) -> dict:
-    """Fit K, then write `msp_rse` and `rel` into `records` in place."""
     index = panel_index(panel_path)
     prices = _pivot(panel_path, "median_sale_price", index)
     counts = _pivot(panel_path, "homes_sold", index)
@@ -191,7 +162,7 @@ def measure(panel_path, records: dict) -> dict:
 
     fit = calibrate(L, N)
     K = fit["K"]
-    fit["per_metric"] = measure_per_metric(panel_path, records, index)
+    fit["per_metric"] = measure_per_metric(panel_path, records, index, N)
 
     tiers = dict.fromkeys(range(4), 0)
     rankable = 0
@@ -208,13 +179,12 @@ def measure(panel_path, records: dict) -> dict:
                 rankable += 1
 
     implied_n = int(-(-((K / RANKABLE_RSE) ** 2) // 1))  # ceil
-    fit["tiers"] = tiers
-    fit["reporting_zips"] = reporting
-    fit["rankable_zips"] = rankable
-    fit["rankable_share"] = round(rankable / reporting, 4) if reporting else 0.0
-    fit["rankable_rse"] = RANKABLE_RSE
-    fit["rankable_n_implied"] = implied_n
-    fit["tier_n_implied"] = [int(-(-((K / e) ** 2) // 1)) for e in TIER_EDGES]
+    fit.update(
+        tiers=tiers, reporting_zips=reporting, rankable_zips=rankable,
+        rankable_share=round(rankable / reporting, 4) if reporting else 0.0,
+        rankable_rse=RANKABLE_RSE, rankable_n_implied=implied_n,
+        tier_n_implied=[int(-(-((K / e) ** 2) // 1)) for e in TIER_EDGES],
+    )
 
     log.info(
         "Noise: K = %.4f (lag %d, plateau %.3f); %s of %s reporting ZIPs are "

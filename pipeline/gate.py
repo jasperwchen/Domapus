@@ -1,15 +1,12 @@
-"""Diff gate: refuse a snapshot that moved more than a real month can.
-
-Thresholds come from the panel's own month-over-month transitions
-(`scripts/calibrate_diff_gate.py`), never from archived snapshots produced by the old bug.
-"""
+"""Compare against calibrated month-over-month panel thresholds."""
 
 import json
 import logging
 import math
 from pathlib import Path
+from statistics import median
 
-from .contracts import PipelineError
+from .contracts import PipelineError, require
 
 log = logging.getLogger(__name__)
 
@@ -26,15 +23,11 @@ MOVE = 0.25  # "moved" means |new/live - 1| > 25%
 
 
 def _median(values: list[float]) -> float | None:
-    v = sorted(x for x in values if x is not None and math.isfinite(x))
-    if not v:
-        return None
-    n = len(v)
-    return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
+    valid = [x for x in values if x is not None and math.isfinite(x)]
+    return median(valid) if valid else None
 
 
 def moved_fraction(new: dict, live: dict, metric: str) -> tuple[float, int]:
-    """Share of comparable ZIPs whose value moved more than MOVE. (fraction, n)."""
     moved = comparable = 0
     for zip_code, row in new.items():
         old = live.get(zip_code)
@@ -58,24 +51,23 @@ def load_thresholds(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))["thresholds"]
 
 
+def _require_reason(reason):
+    require(bool(reason.strip()),
+            "override_diff_gate requires a non-empty override_reason. The reason "
+            "is recorded verbatim in the manifest; an unexplained override is "
+            "indistinguishable from a broken gate.")
+
+
 def gate(new: dict, live: dict, thresholds: dict, coverage: dict | None = None,
          live_coverage: dict | None = None, override: bool = False,
          reason: str = "", *, live_expected: bool = False) -> dict:
-    """Compare against the live snapshot. Raises unless overridden with a non-empty reason.
-
-    `live_expected` is True when a live snapshot file is on disk. An empty `live`
-    then means decode failed (corrupt or wrong format) and the gate fails closed
-    rather than publishing without a month-over-month check. Skip only when no
-    live artifact exists at all (first publish).
-    """
+    """Fail closed if a live artifact exists but cannot supply a baseline."""
     failures: list[str] = []
     observed: dict[str, dict] = {}
 
     if not live:
         if live_expected:
-            msg = (
-                "live snapshot is on disk but could not be decoded into a baseline"
-            )
+            msg = "live snapshot is on disk but could not be decoded into a baseline"
             if not override:
                 raise PipelineError(
                     f"Diff gate FAILED: {msg}. Refusing to publish without a "
@@ -83,12 +75,7 @@ def gate(new: dict, live: dict, thresholds: dict, coverage: dict | None = None,
                     "or pass --override-diff-gate with a written reason after "
                     "confirming the new build is intentional."
                 )
-            if not reason.strip():
-                raise PipelineError(
-                    "override_diff_gate requires a non-empty override_reason. The reason "
-                    "is recorded verbatim in the manifest; an unexplained override is "
-                    "indistinguishable from a broken gate."
-                )
+            _require_reason(reason)
             log.warning("Gate OVERRIDDEN (%s): %s", reason, msg)
             return {
                 "failures": [msg],
@@ -154,11 +141,6 @@ def gate(new: dict, live: dict, thresholds: dict, coverage: dict | None = None,
     if failures and not override:
         raise PipelineError("Diff gate FAILED:\n  " + "\n  ".join(failures))
     if failures:
-        if not reason.strip():
-            raise PipelineError(
-                "override_diff_gate requires a non-empty override_reason. The reason "
-                "is recorded verbatim in the manifest; an unexplained override is "
-                "indistinguishable from a broken gate."
-            )
+        _require_reason(reason)
         log.warning("Gate OVERRIDDEN (%s): %s", reason, failures)
     return report

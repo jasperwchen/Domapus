@@ -1,20 +1,5 @@
-"""Calibrate the diff gate from the panel's own month-over-month transitions.
-
-    python scripts/calibrate_diff_gate.py build/panel.parquet \
-        temp-data/Zip_zhvi_uc_sfrcondo_tier_0.33_0.67_sm_sa_month.csv
-
-Writes `tests/baselines/diff_gate.json`. Committed next to the baseline it
-produces, so the numbers can be re-derived rather than trusted.
-
-The rule: for each gated metric, take the share of ZIPs that moved more than 25%
-between consecutive periods, over every real transition in the panel; the
-threshold is the P99 of that distribution times 1.5.
-
-**Not calibrated from `public/data/archive/*.json.gz`.** Those snapshots were
-produced by the buggy pipeline — an arbitrary property type per ZIP, re-rolled
-every run — so their month-over-month movement is dominated by the defect. Baking
-that into the baseline would blind the gate to the exact failure it exists to
-catch.
+"""Calibrate from real consecutive-period panel transitions, never the buggy archived snapshots.
+Usage: python scripts/calibrate_diff_gate.py [panel.parquet] [zhvi.csv]
 """
 
 import json
@@ -37,13 +22,7 @@ MOVE = 0.25
 P = 0.99
 SAFETY = 1.5
 
-# A threshold floor, because the P99 x 1.5 rule degenerates on a smooth series.
-# Measured: `zhvi` moved >25% for ZERO ZIPs in all 318 monthly transitions, so
-# p99 and max are both 0.0 and the rule would set the threshold to 0.0 — a gate
-# that fires on a single outlier ZIP. ZHVI is `sm_sa`, smoothed and seasonally
-# adjusted, so that degeneracy is a property of the series, not a sampling
-# artefact. 1% of ZIPs is small enough to catch a regime change and large enough
-# not to fire on a handful of them.
+# ZHVI had zero >25% moves in 318 transitions; the 1% floor tolerates isolated outliers.
 FLOOR = 0.01
 
 
@@ -57,12 +36,7 @@ def _quantile(values, q):
 
 
 def _moved_share(series: np.ndarray) -> list[float]:
-    """Share of ZIPs that moved more than MOVE, per consecutive-period transition.
-
-    `series` is [T x Z], oldest period first, NaN where a ZIP did not report. A
-    cell counts as comparable only where both ends are present and the base is
-    non-zero, which is the same test the row-at-a-time version made per cell.
-    """
+    """Share moving over MOVE per transition, with finite observations and a nonzero base."""
     out = []
     for i in range(1, len(series)):
         older, newer = series[i - 1], series[i]
@@ -76,8 +50,7 @@ def _moved_share(series: np.ndarray) -> list[float]:
 
 
 def from_panel(panel_path: Path) -> tuple[dict, dict]:
-    """One dense [T x Z] array per metric — 47 MB each, against the ~3 GB the
-    cell-at-a-time dict of dicts cost for the same 4.9M rows."""
+    # Dense processing uses ~47 MB per metric instead of ~3 GB of nested dictionaries.
     tbl = pq.read_table(panel_path, columns=["zip", "period_end"] + PANEL_METRICS)
     periods = sorted(pc.unique(tbl["period_end"]).to_pylist())
     zips = sorted(pc.unique(tbl["zip"]).to_pylist())
@@ -90,11 +63,7 @@ def from_panel(panel_path: Path) -> tuple[dict, dict]:
 
 
 def from_zhvi(csv_path: Path) -> list[float]:
-    """ZHVI is not in the panel — calibrate it from its own wide monthly file.
-
-    Parsed through `zhvi.read`, so this script and the pipeline agree on which
-    columns are date columns and how a ZIP is spelled.
-    """
+    # Parse with the pipeline reader to keep dates and ZIP spellings consistent.
     frame, date_cols = zhvi.read(csv_path.read_bytes())
     return _moved_share(frame[date_cols].to_numpy(dtype="float64").T)
 

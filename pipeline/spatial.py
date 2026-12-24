@@ -1,13 +1,4 @@
-"""Local Moran's I over the rankable set: which ZIPs break their neighbourhood's price pattern.
-
-Hand-written numpy + KD-tree; KNN weights because ZCTA islands have no contiguity neighbours.
-
-Gated to rel >= 1: ungated, the outlier classes were a low-sample detector (79.7% of "price
-islands" had < 10 sales). Gating rebuilds the weights, so no ungated figure carries over.
-
-Inference is conditional permutation only (KNN weights are asymmetric, so no analytical
-z-score), screened with BH FDR. Bonferroni at ~9,500 ZIPs needs ~190,000 permutations.
-"""
+"""Local Moran's I with KNN weights (ZCTA islands lack contiguity neighbours)."""
 
 import logging
 
@@ -19,6 +10,7 @@ from .contracts import PipelineError
 
 log = logging.getLogger(__name__)
 
+# Ungated, 79.7% of price islands had fewer than 10 sales.
 K_SHIPPED = 8
 K_REPORTED = (4, 8, 16, 32)   # global I is k-dependent; quoting one number is meaningless
 NPERM = 999
@@ -30,9 +22,8 @@ CLASS_NAMES = {0: "ns", 1: "HH", 2: "LL", 3: "LH", 4: "HL"}
 
 
 def _project(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
-    """Points on a sphere of radius EARTH_R. Chord distance orders neighbours exactly as
-    great-circle distance does; a flat projection centred near 38N stretched east-west
-    distance ~1.6x in Alaska and shrank it ~0.87x in Florida."""
+    """Chord distance preserves great-circle neighbour order, unlike planar distance."""
+    # A flat projection near 38N scaled east-west distances by about 1.6x in Alaska and 0.87x in Florida.
     lo, la = np.deg2rad(lon), np.deg2rad(lat)
     return EARTH_R * np.c_[np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)]
 
@@ -57,8 +48,7 @@ def _draw_distinct(rng: np.random.Generator, n: int, k: int) -> np.ndarray:
 
 
 def benjamini_hochberg(p: np.ndarray, q: float) -> np.ndarray:
-    """Step-up FDR. Valid under positive regression dependency — an ASSUMPTION
-    under spatial dependence, not a fact, and one the methodology page states."""
+    """Step-up FDR assumes positive regression dependency under spatial dependence."""
     n = p.size
     order = np.argsort(p)
     ranked = p[order]
@@ -98,18 +88,7 @@ def local_moran(v: np.ndarray, nb: np.ndarray, nperm: int = NPERM, q: float = FD
 
 def _apply_hysteresis(cls: np.ndarray, zips: list[str], previous: dict | None,
                       previously_held: set[str] | None) -> tuple[np.ndarray, list[str]]:
-    """Hold a ZIP's significant class for ONE release when it drops to ns, then let it go.
-
-    The published `lisa` column cannot tell a real class from a held one — both are the same
-    integer — so the rule needs `previously_held`, last release's held set, read back from
-    `manifest.spatial.held`. A ZIP already held is not eligible to be held again; without
-    that second input the hold republishes itself as `previous` every month and a ZIP that
-    stopped being an outlier is drawn as one forever.
-
-    `previously_held is None` means the published manifest predates the key, so which ZIPs
-    were held is unknown. Hold nothing that run rather than assume nothing was held: the
-    cost is one release of undamped flicker, once, against holding the unknown set forever.
-    """
+    """Hold significant classes for one release only; unknown hold history disables holds."""
     if not previous or previously_held is None:
         return cls, []
     held = []
@@ -123,14 +102,7 @@ def _apply_hysteresis(cls: np.ndarray, zips: list[str], previous: dict | None,
 
 def hysteresis_inputs(live_lisa: dict, live_held: list[str] | None,
                       live_period: str | None, period: str) -> tuple[dict, set[str] | None]:
-    """`previous` and `previously_held` for this run, read off the live release.
-
-    A rebuild of the period that is already live (a `force_rebuild` shipping a pipeline fix)
-    must not treat that release as last month: it would release every hold it made, and the
-    digest would change with no change in the data. Instead it re-applies exactly the holds
-    the live release made, with the classes it held them at. Over unchanged input that
-    reproduces the live `lisa` column and held set; a ZIP the fix makes significant again
-    is simply not held."""
+    """A same-period rebuild replays the live holds so they do not expire early."""
     if live_period == period:
         if live_held is None:
             return {}, None
@@ -140,8 +112,6 @@ def hysteresis_inputs(live_lisa: dict, live_held: list[str] | None,
 
 def run(records: dict, previous: dict | None = None,
         previously_held: set[str] | None = None) -> dict:
-    """Write `lisa` into `records`. `previous` ({zip: class}) is last release's published
-    class and `previously_held` the ZIPs it was holding; see `_apply_hysteresis`."""
     eligible = [
         (z, r) for z, r in records.items()
         if noise.rankable(r) and r.get("median_sale_price") and r.get("lat") is not None
@@ -169,16 +139,17 @@ def run(records: dict, previous: dict | None = None,
     for rec in records.values():
         rec["lisa"] = None
     counts = dict.fromkeys(CLASS_NAMES.values(), 0)
-    for i, zip_code in enumerate(zips):
-        records[zip_code]["lisa"] = int(cls[i])
-        counts[CLASS_NAMES[int(cls[i])]] += 1
-
-    # Median sales per class: shows whether outliers are still a low-sample effect.
-    median_n = {}
-    for code, name in CLASS_NAMES.items():
-        ns = [records[z]["homes_sold"] for i, z in enumerate(zips)
-              if cls[i] == code and records[z].get("homes_sold")]
-        median_n[name] = int(np.median(ns)) if ns else None
+    # Median sales per class reveals any remaining low-sample bias.
+    sales = {name: [] for name in CLASS_NAMES.values()}
+    for zip_code, code in zip(zips, cls, strict=True):
+        rec = records[zip_code]
+        rec["lisa"] = int(code)
+        name = CLASS_NAMES[int(code)]
+        counts[name] += 1
+        n = rec.get("homes_sold")
+        if n:
+            sales[name].append(n)
+    median_n = {name: int(np.median(ns)) if ns else None for name, ns in sales.items()}
 
     # k-dependence, reported in full because "I = 0.66" without the weights is
     # meaningless.
@@ -187,6 +158,7 @@ def run(records: dict, previous: dict | None = None,
 
     d8 = _chord_to_km(dist[:, K_SHIPPED])
 
+    # Bonferroni at about 9,500 ZIPs would need about 190,000 permutations, so use BH FDR.
     bonferroni = FDR_Q / len(zips)
     report = {
         "gated": True,

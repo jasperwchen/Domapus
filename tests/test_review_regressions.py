@@ -1,11 +1,10 @@
-import json
 from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
-import pyarrow as pa
-import pyarrow.parquet as pq
 import pytest
+
+from conftest import read_json, write_json, write_panel
 
 from pipeline import __main__ as driver, forecast, panel, release, zhvi
 from pipeline.contracts import PipelineError
@@ -17,9 +16,7 @@ def test_local_input_survives_matching_probes(tmp_path, monkeypatch, local):
     monkeypatch.setattr(driver.sources, "probe", lambda *a: {})
     monkeypatch.setattr(driver.sources, "fingerprint", lambda *a: "same")
     manifest = tmp_path / "manifest.json"
-    manifest.write_text(
-        json.dumps({"fingerprints": {"redfin": "same", "zhvi": "same"}}), encoding="utf-8",
-    )
+    write_json(manifest, {"fingerprints": {"redfin": "same", "zhvi": "same"}})
     monkeypatch.setattr(driver, "LIVE_MANIFEST", manifest)
     monkeypatch.setattr(driver.sources, "probe_header", lambda *a: [])
     monkeypatch.setattr(driver.units, "resolve", lambda *a: Mock(aliased={}, missing_yoy=[]))
@@ -40,8 +37,7 @@ def test_missing_month_is_rejected_before_positional_changes(tmp_path):
     frame = pd.DataFrame([np.arange(len(months)) + 100], columns=months, index=["02134"])
     with pytest.raises(PipelineError, match="consecutive month ends"):
         zhvi.process(frame, months)
-    path = tmp_path / "panel.parquet"
-    pq.write_table(pa.table({"zip": ["02134"] * len(months), "period_end": months}), path)
+    path = write_panel(tmp_path / "panel.parquet", zip=["02134"] * len(months), period_end=months)
     with pytest.raises(PipelineError, match="consecutive month ends"):
         panel.verify(path, len(months))
 
@@ -49,18 +45,18 @@ def test_missing_month_is_rejected_before_positional_changes(tmp_path):
 def test_release_includes_history_metadata_and_produces_repeatable_archives(tmp_path):
     root = tmp_path
     (root / "history").mkdir()
-    (root / "zip-data.json").write_text(json.dumps({"version": 1, "d": [[1]], "built_utc": "first"}))
-    (root / "history/index.json").write_text(json.dumps({"q": {"12": [1, 2]}}))
+    write_json(root / "zip-data.json", {"version": 1, "d": [[1]], "built_utc": "first"})
+    write_json(root / "history/index.json", {"q": {"12": [1, 2]}})
     bucket = root / "history/0213.json"
     bucket.write_text('{"zips":{"02134":{"msp":[1,2]}}}')
     manifest = {"assets": {"paint": {}}, "forecast": {"coverage": .8},
                 "validation": {"period_age_days": {"redfin": 10}}}
     first = release.finalize(root, manifest)
     archives = manifest["assets"]["archives"].copy()
-    snapshot = json.loads((root / "zip-data.json").read_text())
+    snapshot = read_json(root / "zip-data.json")
     snapshot["built_utc"] = "second"
     manifest["validation"]["period_age_days"]["redfin"] = 11
-    (root / "zip-data.json").write_text(json.dumps(snapshot))
+    write_json(root / "zip-data.json", snapshot)
     assert release.finalize(root, manifest) == first
     assert manifest["assets"]["archives"] == archives
     bucket.write_text('{"zips":{"02134":{"msp":[9,2]}}}')

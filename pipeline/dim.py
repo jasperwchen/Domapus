@@ -1,14 +1,11 @@
-"""ZCTA metadata: city / county / state / metro / lat / lng per ZIP, from zcta-meta.csv.
-
-The file has 33,771 rows vs 33,791 Census 2020 ZCTAs; use 33,791 as a coverage denominator.
-"""
+"""ZCTA metadata. Census 2020 has 33,791 ZCTAs; metadata covers 33,771."""
 
 import logging
 from pathlib import Path
 
 import pandas as pd
 
-from .contracts import PipelineError, assert_zip_format
+from .contracts import PipelineError, assert_zip_format, require
 
 log = logging.getLogger(__name__)
 
@@ -26,19 +23,16 @@ def _clean(value):
 
 
 def load(path: Path) -> dict:
-    """Returns {zip: {city, county, state, metro, lat, lng}}."""
     try:
         df = pd.read_csv(path, dtype={"zcta": str}, encoding="utf-8")
     except FileNotFoundError as e:
         raise PipelineError(f"ZCTA metadata file missing: {path}") from e
 
-    if "zcta" not in df.columns:
-        raise PipelineError(f"{path}: missing 'zcta' column — schema drift")
+    require("zcta" in df.columns, f"{path}: missing 'zcta' column — schema drift")
 
     zips = df["zcta"].tolist()
     assert_zip_format(zips, "zcta_meta zcta")
-    if len(set(zips)) != len(zips):
-        raise PipelineError(f"{path}: 'zcta' is not unique — declared grain violated")
+    require(len(set(zips)) == len(zips), f"{path}: 'zcta' is not unique — declared grain violated")
 
     out = {}
     for row in df.to_dict("records"):

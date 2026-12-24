@@ -1,19 +1,12 @@
-"""Per-ZIP time series in `history/<zip4>.json`, fetched on click.
-
-ZIP4 buckets (~6 ZIPs, ~6 KB gz) rather than ZIP3 (~43 KB gz, measured): the
-panel is dense. Series: `msp`, `hs` on the Redfin axis, `zhvi` monthly.
-
-The May 2026 Redfin restatement redefined `sold_above_list` and `median_list_price` across
-the whole history, so the series are internally continuous and carry a note, not a break
-(`at` stays None).
-"""
+"""ZIP4 history buckets fetched on click (about 6 KB gzipped versus ZIP3's 43 KB)."""
 
 import itertools
 import json
 import logging
 from pathlib import Path
+from statistics import median_high
 
-from .contracts import PipelineError
+from .contracts import PipelineError, require
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +52,6 @@ def _encode(value, scale):
 
 
 def _row_to_wire(row, scale):
-    """One matrix row to a JSON-ready list: ints where finite, null where not."""
     import numpy as np
 
     finite = np.isfinite(row)
@@ -71,7 +63,6 @@ def _row_to_wire(row, scale):
 
 def write(panel_path: Path, zhvi_panel_path: Path, records: dict, out_dir: Path,
           q_table: dict) -> dict:
-    """Emit one `history/<prefix>.json` per BUCKET_DEPTH-digit prefix. Returns the receipt."""
     import pyarrow.parquet as pq
 
     from . import panel
@@ -79,13 +70,14 @@ def write(panel_path: Path, zhvi_panel_path: Path, records: dict, out_dir: Path,
     redfin_cols = ["zip", "period_end"] + [c for c, _ in REDFIN_SERIES.values()]
     tbl = pq.read_table(panel_path, columns=redfin_cols)
     periods, panel_zips = panel.axis(tbl, "period_end"), panel.axis(tbl, "zip")
-    redfin = {short: panel.dense(tbl, "zip", "period_end", col, panel_zips, periods)
-              for short, (col, _) in REDFIN_SERIES.items()}
+    panel_at = {z: i for i, z in enumerate(panel_zips)}
+    series_data = {
+        short: (panel.dense(tbl, "zip", "period_end", col, panel_zips, periods), panel_at, scale)
+        for short, (col, scale) in REDFIN_SERIES.items()
+    }
     del tbl
     months, zhvi_zips, zhvi = panel.zhvi_matrix(zhvi_panel_path)
-
-    panel_at = {z: i for i, z in enumerate(panel_zips)}
-    zhvi_at = {z: i for i, z in enumerate(zhvi_zips)}
+    series_data["zhvi"] = (zhvi.T, {z: i for i, z in enumerate(zhvi_zips)}, ZHVI_SCALE)
 
     # Forecast path + residual sigma; the client builds any band as q[h][p] * sig.
     forecasts = {}
@@ -102,24 +94,20 @@ def write(panel_path: Path, zhvi_panel_path: Path, records: dict, out_dir: Path,
 
     def series(z):
         rec = {}
-        pj = panel_at.get(z)
-        if pj is not None:
-            for short, (_, scale) in REDFIN_SERIES.items():
-                wire = _row_to_wire(redfin[short][pj], scale)
+        for short, (matrix, index, scale) in series_data.items():
+            row = index.get(z)
+            if row is not None:
+                wire = _row_to_wire(matrix[row], scale)
                 if wire is not None:
                     rec[short] = wire
-        zj = zhvi_at.get(z)
-        if zj is not None:
-            wire = _row_to_wire(zhvi[:, zj], ZHVI_SCALE)
-            if wire is not None:
-                rec["zhvi"] = wire
         if rec and z in forecasts:
             rec["f"], rec["sig"] = forecasts[z]
         return rec
 
     # Sorted ZIPs arrive grouped by prefix, so only one bucket is ever held in memory.
     buckets: list[str] = []
-    total_bytes = written = zips_written = forecast_zips = 0
+    bucket_sizes = []
+    zips_written = forecast_zips = 0
     for bucket, group in itertools.groupby(sorted(set(panel_zips) | set(zhvi_zips)),
                                            key=lambda z: z[:BUCKET_DEPTH]):
         zips = {z: rec for z in group if (rec := series(z))}
@@ -129,8 +117,7 @@ def write(panel_path: Path, zhvi_panel_path: Path, records: dict, out_dir: Path,
         path.write_text(json.dumps({"bucket": bucket, "zips": zips}, separators=(",", ":")),
                         encoding="utf-8")
         buckets.append(bucket)
-        total_bytes += path.stat().st_size
-        written += 1
+        bucket_sizes.append(path.stat().st_size)
         zips_written += len(zips)
         forecast_zips += sum("f" in rec for rec in zips.values())
 
@@ -139,8 +126,7 @@ def write(panel_path: Path, zhvi_panel_path: Path, records: dict, out_dir: Path,
         "bucket_depth": BUCKET_DEPTH,
         "periods": periods,
         "zhvi_months": months,
-        "scales": {short: scale for short, (_, scale) in REDFIN_SERIES.items()}
-        | {"zhvi": ZHVI_SCALE, "sig": SIGMA_SCALE},
+        "scales": {short: scale for short, (_, _, scale) in series_data.items()} | {"sig": SIGMA_SCALE},
         "horizons": list(FORECAST_HORIZONS),
         "q": q_table,
         "notes": SERIES_NOTES,
@@ -148,8 +134,10 @@ def write(panel_path: Path, zhvi_panel_path: Path, records: dict, out_dir: Path,
     }
     index_path = out_dir / "index.json"
     index_path.write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
-    total_bytes += index_path.stat().st_size
+    index_bytes = index_path.stat().st_size
+    total_bytes = sum(bucket_sizes) + index_bytes
 
+    written = len(buckets)
     _assert_contracts(out_dir, periods, months, written)
 
     report = {
@@ -157,11 +145,11 @@ def write(panel_path: Path, zhvi_panel_path: Path, records: dict, out_dir: Path,
         "zips": zips_written,
         "periods": len(periods),
         "zhvi_months": len(months),
-        "series": sorted(list(REDFIN_SERIES) + ["zhvi"]),
+        "series": sorted(series_data),
         "forecast_zips": forecast_zips,
         "bytes_total": total_bytes,
-        "bytes_median": _median_size(out_dir),
-        "bytes_index": (out_dir / "index.json").stat().st_size,
+        "bytes_median": median_high(bucket_sizes),
+        "bytes_index": index_bytes,
         "bucket_depth": BUCKET_DEPTH,
         "period_first": periods[0],
         "period_last": periods[-1],
@@ -175,52 +163,35 @@ def write(panel_path: Path, zhvi_panel_path: Path, records: dict, out_dir: Path,
     return report
 
 
-def _median_size(out_dir: Path) -> int:
-    sizes = sorted(p.stat().st_size for p in out_dir.glob("*.json") if p.stem != "index")
-    return sizes[len(sizes) // 2] if sizes else 0
-
-
 def _assert_contracts(out_dir: Path, periods, months, written) -> None:
-    """CONTRACT tier. Each has a matching frontend assumption."""
-    if written == 0:
-        raise PipelineError("history: no buckets written")
-    if periods != sorted(set(periods)):
-        raise PipelineError("history: periods are not sorted and unique")
-    if months != sorted(set(months)):
-        raise PipelineError("history: zhvi_months are not sorted and unique")
+    require(written != 0, "history: no buckets written")
+    require(periods == sorted(set(periods)), "history: periods are not sorted and unique")
+    require(months == sorted(set(months)), "history: zhvi_months are not sorted and unique")
 
-    bad = [p.stem for p in out_dir.glob("*.json")
-           if p.stem != "index" and (len(p.stem) != BUCKET_DEPTH or not p.stem.isdigit())]
-    if bad:
-        raise PipelineError(f"history: bucket name(s) not {BUCKET_DEPTH} digits: {bad[:5]}")
+    buckets = [p for p in out_dir.glob("*.json") if p.stem != "index"]
+    bad = [p.stem for p in buckets if len(p.stem) != BUCKET_DEPTH or not p.stem.isdigit()]
+    require(not bad, f"history: bucket name(s) not {BUCKET_DEPTH} digits: {bad[:5]}")
 
     # Array lengths are the chart contract; a short array silently truncates a series.
     idx = json.loads((out_dir / "index.json").read_text(encoding="utf-8"))
-    if idx["periods"] != periods or idx["zhvi_months"] != months:
-        raise PipelineError("history: index.json did not round-trip its axes")
-    if len(idx["buckets"]) != written:
-        raise PipelineError(
-            f"history: index lists {len(idx['buckets'])} buckets, {written} were written"
-        )
-    sample = sorted(p for p in out_dir.glob("*.json") if p.stem != "index")[0]
+    require(idx["periods"] == periods and idx["zhvi_months"] == months,
+            "history: index.json did not round-trip its axes")
+    require(len(idx["buckets"]) == written,
+            f"history: index lists {len(idx['buckets'])} buckets, {written} were written")
+    sample = sorted(buckets)[0]
     back = json.loads(sample.read_text(encoding="utf-8"))
+    sizes = {short: len(periods) for short in REDFIN_SERIES} | {
+        "zhvi": len(months), "f": len(FORECAST_HORIZONS),
+    }
     for z, rec in back["zips"].items():
-        for short in REDFIN_SERIES:
-            if short in rec and len(rec[short]) != len(periods):
-                raise PipelineError(
-                    f"history: {sample.name} {z}.{short} has {len(rec[short])} points "
-                    f"for {len(periods)} periods"
-                )
-        if "zhvi" in rec and len(rec["zhvi"]) != len(months):
-            raise PipelineError(
-                f"history: {sample.name} {z}.zhvi has {len(rec['zhvi'])} points "
-                f"for {len(months)} months"
-            )
-        if "f" in rec and len(rec["f"]) != len(FORECAST_HORIZONS):
-            raise PipelineError(
-                f"history: {sample.name} {z}.f has {len(rec['f'])} horizons, "
-                f"expected {len(FORECAST_HORIZONS)}"
-            )
+        for short, expected in sizes.items():
+            if short not in rec or len(rec[short]) == expected:
+                continue
+            prefix = f"history: {sample.name} {z}.{short} has {len(rec[short])}"
+            if short == "f":
+                raise PipelineError(f"{prefix} horizons, expected {expected}")
+            axis = "months" if short == "zhvi" else "periods"
+            raise PipelineError(f"{prefix} points for {expected} {axis}")
     for short, meta in SERIES_NOTES.items():
         if meta["at"] is not None and meta["at"] not in periods:
             raise PipelineError(

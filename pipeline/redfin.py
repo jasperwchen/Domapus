@@ -1,8 +1,4 @@
-"""Redfin ingest: stream the 1.33 GB CSV once into `panel.parquet`, keep the latest period.
-
-Asserts (PERIOD END, REGION NAME) is unique before any reduction. Batches stream to disk;
-the uniqueness check reads back only the two key columns.
-"""
+"""Stream Redfin into parquet; prove the panel key unique before reduction."""
 
 import logging
 import math
@@ -22,6 +18,7 @@ from .contracts import (
     assert_constants,
     assert_unique_key,
     assert_zip_format,
+    require,
 )
 from .units import METRICS, resolve
 
@@ -57,33 +54,23 @@ PANEL_SCHEMA = pa.schema(
 
 
 def read_header(path: Path) -> list[str]:
-    """Column names only. Cheap enough to do before committing to a full read."""
     with pacsv.open_csv(path, read_options=pacsv.ReadOptions(block_size=1 << 20)) as r:
         return list(r.schema.names)
 
 
 def _rename_batch(batch: pa.RecordBatch, binding) -> pa.RecordBatch:
-    """Map feed headers to the fixed panel schema, filling absent YoY columns with null."""
     def col(header):
-        return batch.column(batch.schema.get_field_index(header)).cast(pa.float64())
+        return batch.column(batch.schema.get_field_index(header))
 
-    nulls = None
-    cols = [batch.column(batch.schema.get_field_index("REGION NAME")),
-            batch.column(batch.schema.get_field_index("PERIOD END"))]
-    cols.extend(col(binding.level[key]) for key in METRICS)
-    for key in METRICS:
-        header = binding.yoy[key]
-        if header is not None:
-            cols.append(col(header))
-        else:
-            if nulls is None:
-                nulls = pa.nulls(batch.num_rows, type=pa.float64())
-            cols.append(nulls)
+    cols = [col("REGION NAME"), col("PERIOD END")]
+    nulls = pa.nulls(batch.num_rows, type=pa.float64()) if binding.missing_yoy else None
+    for group in (binding.level, binding.yoy):
+        cols.extend(col(group[key]).cast(pa.float64()) if group[key] is not None else nulls
+                    for key in METRICS)
     return pa.RecordBatch.from_arrays(cols, schema=PANEL_SCHEMA)
 
 
 def _clean_prices(tbl: pa.Table, binding, quality: dict) -> pa.Table:
-    """Null unusable prices before either the snapshot or panel can consume them."""
     for metric in PRICE_METRICS:
         header = binding.level[metric]
         values = tbl[header].cast(pa.float64())
@@ -109,17 +96,16 @@ def _clean_prices(tbl: pa.Table, binding, quality: dict) -> pa.Table:
                 value = row[header]
                 samples.append({"zip": row["REGION NAME"],
                                 "value": value if math.isfinite(value) else str(value)})
-        tbl = tbl.set_column(tbl.schema.get_field_index(header), header,
-                             pc.if_else(invalid, None, values))
-        yoy_header = binding.yoy[metric]
-        if yoy_header is not None:
-            tbl = tbl.set_column(tbl.schema.get_field_index(yoy_header), yoy_header,
-                                 pc.if_else(invalid, None, tbl[yoy_header]))
+        for column in (header, binding.yoy[metric]):
+            if column is not None:
+                data = values if column == header else tbl[column]
+                tbl = tbl.set_column(tbl.schema.get_field_index(column), column,
+                                     pc.if_else(invalid, None, data))
     return tbl
 
 
 def _price_quality_report(quality: dict) -> dict:
-    """Check complete months, so CSV batch boundaries cannot change acceptance."""
+    """Check complete metric/month groups across all CSV batches."""
     affected = []
     failures = []
     for (metric, period), entry in sorted(quality.items()):
@@ -147,7 +133,6 @@ def _price_quality_report(quality: dict) -> dict:
 
 
 def ingest(csv_path: Path, panel_path: Path) -> tuple[dict, list[dict]]:
-    """Stream the CSV to `panel_path`. Returns (report, latest-period rows). Schema checks run first."""
     header = read_header(csv_path)
     assert_columns_absent(header, "redfin_raw")
     binding = resolve(header, PipelineError)
@@ -193,8 +178,7 @@ def ingest(csv_path: Path, panel_path: Path) -> tuple[dict, list[dict]]:
                 # Verbatim for the UI label; the real window is 89-92 days.
                 frequency.update(pc.unique(tbl["FREQUENCY"]).to_pylist())
 
-                # Checked in Arrow: materialising these as Python strings cost
-                # ~10M objects per run.
+                # Arrow avoids materialising ~10M Python ZIP strings.
                 names = batch.column(batch.schema.get_field_index("REGION NAME"))
                 ok = pc.match_substring_regex(names, r"^\d{5}$")
                 if names.null_count or not pc.all(ok).as_py():
@@ -224,8 +208,7 @@ def ingest(csv_path: Path, panel_path: Path) -> tuple[dict, list[dict]]:
                     latest_period = first
                 if first == latest_period:
                     keep = tbl.filter(pc.equal(tbl["PERIOD END"], latest_period))
-                    if keep.num_rows:
-                        latest_rows.extend(keep.to_pylist())
+                    latest_rows.extend(keep.to_pylist())
 
                 out = _rename_batch(tbl.to_batches()[0], binding)
                 if writer is None:
@@ -236,8 +219,7 @@ def ingest(csv_path: Path, panel_path: Path) -> tuple[dict, list[dict]]:
         if writer is not None:
             writer.close()
 
-    if rows == 0:
-        raise PipelineError("redfin_raw: file produced zero rows")
+    require(rows != 0, "redfin_raw: file produced zero rows")
     if len(last_updated) != 1:
         raise PipelineError(
             f"redfin_raw: LAST UPDATED is not uniform across the file: "
@@ -271,7 +253,6 @@ def ingest(csv_path: Path, panel_path: Path) -> tuple[dict, list[dict]]:
 
 
 def latest_records(latest_rows: list[dict]) -> dict:
-    """Key latest rows by ZIP; defer wire rounding to `serialize.assemble`."""
     if not latest_rows:
         return {}
     binding = resolve(latest_rows[0].keys(), PipelineError)

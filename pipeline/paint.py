@@ -1,15 +1,4 @@
-"""The first-paint artifact: one byte per ZIP, one file per painted metric.
-
-    byte index = the ZIP as an integer ("00501" -> 501)
-    byte value = (reliability_tier << 4) | (class_index + 1)
-      bits 0-3  class + 1 (0 = no data)   bits 4-5  tier 0..3   bits 6-7  reserved, 0
-
-100,000 bytes (~24 KB gzipped by Pages) so the ZIP is the index; a dense table would need a
-sorted ZIP list plus a search. Never pre-compress: Pages already gzips octet-stream.
-
-The tier nibble is the median-sale-price tier for every metric, which is what makes the
-cross-artifact assertion below possible.
-"""
+"""Direct ZIP-indexed paint bytes (100,000 bytes, about 24 KB gzipped)."""
 
 import hashlib
 import logging
@@ -23,6 +12,7 @@ log = logging.getLogger(__name__)
 ZIP_SPACE = 100_000
 
 # `class + 1` in four bits: class 15 would encode as 0x10 and read back as tier 1.
+# The upper two bits are reserved; bits 4-5 hold the metric-invariant sale-price tier.
 MAX_CLASSES = 15
 if CLASSES > MAX_CLASSES:
     raise PipelineError(
@@ -32,17 +22,13 @@ if CLASSES > MAX_CLASSES:
     )
 MAX_LEGAL_BYTE = (3 << 4) | CLASSES
 
-# Historical: the client no longer fades on the reliability nibble. Kept so the
-# paint inventory's fade_exempt flag (and therefore the release digest) does not
-# flip without a real content change. active_listings stays true for continuity.
+# Preserve the legacy flag for release digest stability.
 FADE_EXEMPT = ("active_listings",)
 
 
 def encode(records: dict, metric: str) -> bytes:
-    """One 100,000-byte table for `metric`."""
     table = bytearray(ZIP_SPACE)
     key = f"class_{metric}"
-    set_count = 0
 
     for zip_code, rec in records.items():
         cls = rec.get(key)
@@ -70,16 +56,14 @@ def encode(records: dict, metric: str) -> bytes:
                 f"legal maximum {MAX_LEGAL_BYTE:#04x}. Bits 6-7 are reserved."
             )
         table[idx] = byte
-        set_count += 1
 
-    if set_count == 0:
+    if not any(table):
         raise PipelineError(f"paint[{metric}]: every byte is zero — no ZIP was classed")
 
     return bytes(table)
 
 
 def write(records: dict, metrics, out_dir: Path) -> dict:
-    """Write `paint/<metric>-<hash8>.u8` per metric; the hash in the name busts caches."""
     out_dir.mkdir(parents=True, exist_ok=True)
     assets = {}
 
@@ -105,9 +89,7 @@ def write(records: dict, metrics, out_dir: Path) -> dict:
 
 
 def assert_files_match_classes(records: dict, assets: dict, out_dir: Path) -> None:
-    """CONTRACT: the paint files on disk carry every ZIP's assigned class and tier. Reads the
-    `class_<metric>` S6 assigned, not the snapshot. Catches stale files, double writes and
-    filename collisions, all of which would ship wrong colours silently."""
+    """Verify disk bytes against assigned classes and tiers."""
     failures = []
 
     for metric, asset in assets.items():

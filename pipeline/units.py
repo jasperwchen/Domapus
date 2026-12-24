@@ -1,13 +1,8 @@
-"""Accepted Redfin headers and wire precision, with newest spellings first.
-
-Identifiers and levels are required. YoY columns support reconciliation but are
-recomputed before publication; missing ones stay null to preserve the panel schema.
-The feed already uses percentages (101.34, not 1.0134).
-"""
+"""Accepted Redfin headers, newest first, and wire precision."""
 
 import difflib
+from dataclasses import dataclass, field
 
-# --- Header spellings, newest first ------------------------------------------------------
 # Order defines the wire and the panel schema (`redfin.PANEL_COLUMNS`). Do not reorder.
 LEVEL_HEADERS = {
     "homes_sold": ("HOMES SOLD",),
@@ -26,8 +21,7 @@ LEVEL_HEADERS = {
     "off_market_in_two_weeks": ("PERCENT OFF MARKET IN TWO WEEKS (%)",),
 }
 
-# `median_dom`'s and `months_of_supply`'s two spellings are the same quantity on two different scales, which is why
-# `changes` derives the scale from the data instead of trusting the header text.
+# DOM and supply headers have changed scale; changes derives the divisor from the levels.
 YOY_HEADERS = {
     "homes_sold": ("HOMES SOLD YOY (%)",),
     "median_sale_price": ("MEDIAN SALE PRICE NSA YOY (%)",),
@@ -48,8 +42,6 @@ YOY_HEADERS = {
 assert tuple(LEVEL_HEADERS) == tuple(YOY_HEADERS), \
     "level and YoY tables must declare the same metrics in the same order"
 
-# The 14 metric keys, in wire order. This is what the rest of the pipeline means by
-# "the Redfin metrics".
 METRICS = tuple(LEVEL_HEADERS)
 
 IDENTIFIERS = [
@@ -57,8 +49,6 @@ IDENTIFIERS = [
     "REGION ID", "REGION TYPE", "REGION NAME", "METRO",
 ]
 
-# The newest spelling of everything we read: 8 identifiers + 14 levels + 14 YoY of the
-# file's 50 columns. A run binds against the file it was handed, not against this list.
 READ_COLUMNS = (
     IDENTIFIERS
     + [h[0] for h in LEVEL_HEADERS.values()]
@@ -81,28 +71,22 @@ DECIMALS = {
 DEFAULT_DECIMALS = 2
 
 
+@dataclass(frozen=True, slots=True)
 class Binding:
-    """Which header in THIS file carries each of our keys.
+    level: dict
+    yoy: dict
+    aliased: dict
+    missing_yoy: list
 
-    `level[key]` and `yoy[key]` are the header strings to read; `yoy[key]` is None where the
-    feed no longer publishes that column. `read_columns` is what to hand pyarrow.
-    """
+    read_columns: list = field(init=False)
 
-    __slots__ = ("level", "yoy", "read_columns", "aliased", "missing_yoy")
-
-    def __init__(self, level, yoy, aliased, missing_yoy):
-        self.level = level
-        self.yoy = yoy
-        self.aliased = aliased
-        self.missing_yoy = missing_yoy
-        self.read_columns = (
-            IDENTIFIERS
-            + [level[k] for k in METRICS]
-            + [yoy[k] for k in METRICS if yoy[k] is not None]
-        )
+    def __post_init__(self):
+        columns = IDENTIFIERS + [self.level[k] for k in METRICS] + [
+            self.yoy[k] for k in METRICS if self.yoy[k] is not None
+        ]
+        object.__setattr__(self, "read_columns", columns)
 
     def report(self) -> dict:
-        """What the run bound, for the stage receipt. Empty dicts on a clean release."""
         return {
             "aliased": dict(self.aliased),
             "missing_yoy": list(self.missing_yoy),
@@ -111,18 +95,11 @@ class Binding:
 
 
 def _suggest(want: str, header) -> str:
-    """Near-misses from the file's own header, so a rename reads as a rename."""
     close = difflib.get_close_matches(want, header, n=3, cutoff=0.6)
     return f" Closest in file: {close}." if close else ""
 
 
 def resolve(header, error) -> Binding:
-    """Bind our keys to this file's header spellings.
-
-    `error` is the exception class to raise, passed in so `units` stays import-free of
-    `contracts` (which imports pyarrow). Raises on a missing identifier or level; a missing
-    YoY column is recorded and carried as null.
-    """
     present = set(header)
 
     missing_ids = [c for c in IDENTIFIERS if c not in present]
@@ -133,17 +110,19 @@ def resolve(header, error) -> Binding:
             + f"\nFile has {len(header)} columns: {list(header)}"
         )
 
-    level, yoy, aliased, missing_yoy = {}, {}, {}, []
+    aliased = {}
 
-    unmatched = []
-    for key, spellings in LEVEL_HEADERS.items():
-        found = next((h for h in spellings if h in present), None)
-        if found is None:
-            unmatched.append((key, spellings))
-            continue
-        level[key] = found
-        if found != spellings[0]:
-            aliased[key] = found
+    def bind(headers, suffix=""):
+        bound = {}
+        for key, spellings in headers.items():
+            found = next((h for h in spellings if h in present), None)
+            bound[key] = found
+            if found is not None and found != spellings[0]:
+                aliased[key + suffix] = found
+        return bound
+
+    level = bind(LEVEL_HEADERS)
+    unmatched = [(key, LEVEL_HEADERS[key]) for key, value in level.items() if value is None]
     if unmatched:
         lines = [
             f"  {key}: none of {list(spellings)} present." + _suggest(spellings[0], header)
@@ -157,31 +136,18 @@ def resolve(header, error) -> Binding:
             "units.LEVEL_HEADERS and check whether its scale moved too."
         )
 
-    for key, spellings in YOY_HEADERS.items():
-        found = next((h for h in spellings if h in present), None)
-        yoy[key] = found
-        if found is None:
-            missing_yoy.append(key)
-        elif found != spellings[0]:
-            aliased[f"{key}_yoy"] = found
-
+    yoy = bind(YOY_HEADERS, "_yoy")
+    missing_yoy = [key for key, value in yoy.items() if value is None]
     return Binding(level, yoy, aliased, missing_yoy)
 
 
 def coerce(key: str, val):
-    """One cell to its wire value, or None.
-
-    No scale correction happens here. The two YoY columns Redfin ships on a x100 scale are
-    read for `changes._reconcile` only and never published: `changes.recompute` overwrites
-    every `<metric>_yoy` from the levels before validation. That divisor used to live here
-    and was dead in the production path, which is how it survived being wrong about
-    `median_dom_yoy` for a release.
-    """
+    # Feed-scale correction belongs to reconciliation, before YoY is overwritten.
     if val is None:
         return None
     if isinstance(val, str):
         v = val.strip()
-        if v == "" or v == "NA":
+        if v in ("", "NA"):
             return None
         val = v
     try:

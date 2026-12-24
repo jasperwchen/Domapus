@@ -1,14 +1,4 @@
-"""Assemble the latest-period snapshot and write the column-major envelope.
-
-`d[j]` is column j for every ZIP, so the frontend converts each column to an Int32Array in
-one pass and transfers it (measured: removes a 173 ms object rebuild and 238 ms clone).
-
-Wire contract:
-- `SNAPSHOT_COLUMNS` order is positional. Append, or change `FIELD_OF` in zip-table.ts in
-  the same commit.
-- Every column declares a scale; a missing one decodes silently wrong (4.6% RSE as 46).
-- Null is `NULL_SENTINEL`, never 0: several columns carry real zeros.
-"""
+"""Column-major snapshot: the frontend loads each column into a typed array for transfer."""
 
 import hashlib
 import itertools
@@ -18,7 +8,7 @@ import math
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from .contracts import PipelineError, assert_ranges
+from .contracts import PipelineError, assert_ranges, require
 from .units import METRICS, coerce
 
 log = logging.getLogger(__name__)
@@ -31,24 +21,20 @@ NULL_SENTINEL = -2147483648
 METADATA_KEYS = ["city", "county", "state", "metro", "lat", "lng", "period_end"]
 ZHVI_KEYS = ["zhvi", "zhvi_mom", "zhvi_yoy"]
 
-# 14 Redfin metrics x (value, yoy), in the order of units.METRICS.
-REDFIN_KEYS: list[str] = []
-for _key in METRICS:
-    REDFIN_KEYS += [_key, f"{_key}_yoy"]
-
+REDFIN_KEYS = [key for metric in METRICS for key in (metric, f"{metric}_yoy")]
 SOURCE_KEYS = METADATA_KEYS + ZHVI_KEYS + REDFIN_KEYS
 
-# Statistics written by noise.py / classify.py / forecast.py / spatial.py.
 STAT_KEYS = ["msp_rse", "dom_rse", "rel", "f_h12", "f_sigma", "f_tier", "lisa"]
 
-# Coverage classes, so "no data" can be told apart from "zero" downstream.
 COVERAGE = ("both", "redfin_only", "zhvi_only", "no_data")
 COVERAGE_CODE = {"no_data": 0, "zhvi_only": 1, "redfin_only": 2, "both": 3}
 
 DICT_COLUMNS = ("st", "ci", "co", "me")
 
-# (short name, source key, scale). `dom_yoy_d` and `mos_yoy_m` are whole-day and month
-# differences, not percents; the suffix is there so nobody formats them with %.
+# Positional wire format, shared with FIELD_OF in zip-table.ts. The suffixes on dom_yoy_d
+# and mos_yoy_m denote differences in days and months.
+# Each d[j] holds one column for all ZIPs so the browser can transfer it. This removed
+# a 173 ms object rebuild and a 238 ms clone.
 COLUMNS: list[tuple[str, str, float]] = [
     ("st", "state", 1), ("ci", "city", 1), ("co", "county", 1), ("me", "metro", 1),
     ("lat", "lat", 1e5), ("lng", "lng", 1e5),
@@ -99,12 +85,7 @@ PAINTED_SHORT = {
 
 def assemble(zcta_meta: dict, zhvi: dict, redfin: dict, geometry: dict | None = None,
              ) -> tuple[dict, str | None, dict]:
-    """Returns (records, newest period_end, coverage counts).
-
-    One row per ZCTA. Redfin ZIPs with no ZCTA are counted as orphans, not dropped silently.
-    The anchor is the geometry sidecar's inner point where available (a centroid can fall
-    outside a C-shaped ZCTA), else the metadata centroid.
-    """
+    """Use polygon inner points when available because a centroid can fall outside a ZCTA."""
     from .geom import offsets
 
     geometry = geometry or {}
@@ -112,26 +93,16 @@ def assemble(zcta_meta: dict, zhvi: dict, redfin: dict, geometry: dict | None = 
     max_period = None
     coverage = dict.fromkeys(COVERAGE, 0)
     anchored = 0
+    states = {(True, True): "both", (True, False): "redfin_only",
+              (False, True): "zhvi_only", (False, False): "no_data"}
 
     for zip_code, meta in zcta_meta.items():
         r = redfin.get(zip_code)
         z = zhvi.get(zip_code)
 
-        if r and z:
-            state = "both"
-        elif r:
-            state = "redfin_only"
-        elif z:
-            state = "zhvi_only"
-        else:
-            state = "no_data"
+        state = states[bool(r), bool(z)]
         coverage[state] += 1
-
-        raw = dict(meta)
-        if r:
-            raw.update(r)
-        if z:
-            raw.update(z)
+        raw = {**meta, **(r or {}), **(z or {})}
 
         record = {}
         for key in SOURCE_KEYS:
@@ -152,8 +123,7 @@ def assemble(zcta_meta: dict, zhvi: dict, redfin: dict, geometry: dict | None = 
             g, record["lng"], record["lat"]
         )
         record["cov"] = COVERAGE_CODE[state]
-        for key in STAT_KEYS:
-            record.setdefault(key, None)
+        record.update(dict.fromkeys(STAT_KEYS))
 
         pe = record.get("period_end")
         if pe and (max_period is None or pe > max_period):
@@ -161,9 +131,7 @@ def assemble(zcta_meta: dict, zhvi: dict, redfin: dict, geometry: dict | None = 
         out[zip_code] = record
 
     orphans = sorted(set(redfin) - set(zcta_meta))
-    coverage["orphans"] = len(orphans)
-    coverage["orphan_zips"] = orphans
-    coverage["polygon_anchored"] = anchored
+    coverage.update(orphans=len(orphans), orphan_zips=orphans, polygon_anchored=anchored)
     log.info(
         "Assembled %s ZIPs; %s carry a real polygon anchor and bbox, %s fall back "
         "to the metadata centroid",
@@ -184,39 +152,28 @@ MAX_PERIOD_GAP_MONTHS = 1
 
 
 def _month_index(period: str) -> int:
-    """Months since year zero, so two period ends can be subtracted."""
     d = date.fromisoformat(period[:10])
     return d.year * 12 + d.month
 
 
 def validate(records: dict, redfin_period: str | None, zhvi_period: str | None) -> dict:
-    """Reject empty, broken or impossibly stale assemblies. Returns a report."""
-    if not records:
-        raise PipelineError("Output is empty — no ZIPs assembled")
-
-    # All-null source column = renamed upstream header. Statistics columns are filled later.
+    require(bool(records), "Output is empty — no ZIPs assembled")
+    # Statistics are filled later, so only check source columns.
     null_columns = [k for k in SOURCE_KEYS if all(r.get(k) is None for r in records.values())]
-    if null_columns:
-        raise PipelineError(
-            f"All-null output columns (likely input schema drift): {null_columns}"
-        )
-
+    require(not null_columns, f"All-null output columns (likely input schema drift): {null_columns}")
     assert_ranges(records, "snapshot")
 
     ages = {}
     for label, period in (("redfin", redfin_period), ("zhvi", zhvi_period)):
-        if period is None:
-            raise PipelineError(f"{label} data has no period — cannot verify freshness")
+        require(period is not None, f"{label} data has no period — cannot verify freshness")
         try:
             age = (datetime.now(timezone.utc).date() - date.fromisoformat(period[:10])).days
         except ValueError as e:
             raise PipelineError(f"{label} period is not a valid date: {period!r}") from e
-        if age > MAX_PERIOD_AGE_DAYS:
-            raise PipelineError(
+        require(age <= MAX_PERIOD_AGE_DAYS,
                 f"{label}: newest period {period} is {age} days old (limit "
                 f"{MAX_PERIOD_AGE_DAYS}). That is two missed publications; the feed "
-                f"has stopped, not merely slipped."
-            )
+                f"has stopped, not merely slipped.")
         if age > STALE_WARN_DAYS:
             log.warning(
                 "%s period %s is %d days old — publishing anyway, with the banner",
@@ -225,15 +182,12 @@ def validate(records: dict, redfin_period: str | None, zhvi_period: str | None) 
         ages[label] = age
 
     gap = _month_index(redfin_period) - _month_index(zhvi_period)
-    if abs(gap) > MAX_PERIOD_GAP_MONTHS:
-        behind, ahead = ("zhvi", "redfin") if gap > 0 else ("redfin", "zhvi")
-        raise PipelineError(
+    behind, ahead = ("zhvi", "redfin") if gap > 0 else ("redfin", "zhvi")
+    require(abs(gap) <= MAX_PERIOD_GAP_MONTHS,
             f"redfin is at {redfin_period} and zhvi at {zhvi_period}, {abs(gap)} "
             f"months apart (limit {MAX_PERIOD_GAP_MONTHS}). {behind} has missed a "
-            f"publication that {ahead} made; this is a broken feed, not a late one."
-        )
+            f"publication that {ahead} made; this is a broken feed, not a late one.")
     if gap:
-        behind = "zhvi" if gap > 0 else "redfin"
         log.warning(
             "redfin %s and zhvi %s are a month apart — %s has not published yet. "
             "Publishing anyway; move the cron later if this repeats.",
@@ -260,12 +214,23 @@ def read_live(path: Path) -> dict | None:
     return payload
 
 
-def decode_live(payload: dict | None, keys=None) -> tuple[str | None, dict]:
-    """The live snapshot as (timestamp, {zip: {source_key: value}}), native scales.
+def _unique_strings(items) -> bool:
+    return (isinstance(items, list) and all(isinstance(item, str) for item in items)
+            and len(items) == len(set(items)))
 
-    `keys` limits decoding to those source keys. Lossy by design (published quantisation),
-    which is fine for the gate's "moved 25%" and wrong for `diff`'s "moved at all".
-    """
+
+def _valid_live_column(values, scale, table, dictionary: bool) -> bool:
+    return (
+        isinstance(scale, (int, float)) and not isinstance(scale, bool)
+        and math.isfinite(scale) and scale > 0
+        and all(isinstance(value, (int, float)) and math.isfinite(value) for value in values)
+        and (not dictionary or (isinstance(table, list)
+                                and all(isinstance(value, int) for value in values)))
+    )
+
+
+def decode_live(payload: dict | None, keys=None) -> tuple[str | None, dict]:
+    """Decode native values for the gate. Diff compares exact wire integers instead."""
     if payload is None:
         return None, {}
 
@@ -283,45 +248,33 @@ def decode_live(payload: dict | None, keys=None) -> tuple[str | None, dict]:
 
     required = set(keys) if keys is not None else set(SOURCE_OF.values())
     valid = (
-        isinstance(fields, list) and all(isinstance(f, str) for f in fields)
-        and len(fields) == len(set(fields))
-        and isinstance(zips, list) and all(isinstance(z, str) for z in zips)
-        and len(zips) == len(set(zips))
+        _unique_strings(fields) and _unique_strings(zips)
         and isinstance(data, list) and len(data) == len(fields)
         and all(isinstance(col, list) and len(col) == len(zips) for col in data)
         and isinstance(scales, dict) and isinstance(dicts, dict)
         and required <= {SOURCE_OF.get(f, f) for f in fields}
+        and all(_valid_live_column(col, scales.get(short), dicts.get(short), short in dicts)
+                for short, col in zip(fields, data))
     )
-    if valid:
-        for short, col in zip(fields, data):
-            scale = scales.get(short)
-            if (not isinstance(scale, (int, float)) or isinstance(scale, bool)
-                    or not math.isfinite(scale) or scale <= 0
-                    or any(not isinstance(v, (int, float)) or not math.isfinite(v)
-                           for v in col)
-                    or (short in dicts and (not isinstance(dicts[short], list)
-                                           or any(not isinstance(v, int) for v in col)))):
-                valid = False
-                break
     if not valid:
         log.warning("Live snapshot has invalid columns, lengths or scales; no baseline for the gate")
         return ts, {}
 
     out: dict[str, dict] = {z: {} for z in zips}
-    for j, short in enumerate(fields):
-        col = data[j]
+    for short, col in zip(fields, data):
         key = SOURCE_OF.get(short, short)
         if keys is not None and key not in keys:
             continue
         if short in dicts:
             table = dicts[short]
-            for i, z in enumerate(zips):
-                out[z][key] = _dict_at(col[i], table)
-            continue
-        scale = scales[short]
-        for i, z in enumerate(zips):
-            v = col[i]
-            out[z][key] = None if v == sentinel else (v if scale == 1 else v / scale)
+            values = (_dict_at(value, table) for value in col)
+        elif scales[short] == 1:
+            values = (None if value == sentinel else value for value in col)
+        else:
+            scale = scales[short]
+            values = (None if value == sentinel else value / scale for value in col)
+        for z, value in zip(zips, values):
+            out[z][key] = value
     return ts, out
 
 
@@ -340,36 +293,31 @@ def _dict_at(code: int, table: list):
 
 
 def diff(live: dict | None, records: dict, encoded=None) -> dict:
-    """What moved between the live snapshot and this build, on the wire columns.
-
-    Must run after S5c: before it, seven statistics columns are empty and every ZIP reads
-    as changed. The assertion below enforces that.
-    """
-    if records and all(r.get("rel") is None for r in records.values()):
-        raise PipelineError(
+    """Compare wire values after S5c fills all seven statistics columns."""
+    require(not records or any(r.get("rel") is not None for r in records.values()),
             "changes: every record has a null `rel`, so the statistics stages have "
             "not run yet. Diffing here would report seven columns as moved for "
-            "every ZIP. Call diff() after S5c, next to the snapshot write."
-        )
+            "every ZIP. Call diff() after S5c, next to the snapshot write.")
 
     zips, dicts, columns = encoded or encode_columns(records)
-    empty = {"total": len(zips), "added": 0, "removed": 0, "changed": 0}
+    uncounted = {
+        "zips": {"total": len(zips), "added": 0, "removed": 0, "changed": len(zips)},
+        "data_points": None,
+        "by_column": {},
+    }
 
     if live is None:
         return {
             "status": DIFF_NO_BASELINE,
-            "zips": {**empty, "added": len(zips), "changed": len(zips)},
-            "data_points": None,
-            "by_column": {},
+            **uncounted,
+            "zips": {**uncounted["zips"], "added": len(zips)},
             "note": "no readable live snapshot to compare against",
         }
 
     if live.get("f") != SNAPSHOT_COLUMNS or live.get("version") != VERSION:
         return {
             "status": DIFF_FORMAT_CHANGE,
-            "zips": {**empty, "changed": len(zips)},
-            "data_points": None,
-            "by_column": {},
+            **uncounted,
             "live_version": live.get("version"),
             "live_columns": len(live.get("f") or []),
             "note": "the wire format changed; every ZIP reads as changed for a "
@@ -382,25 +330,21 @@ def diff(live: dict | None, records: dict, encoded=None) -> dict:
 
     moved = bytearray(len(zips))
     by_column: dict[str, int] = {}
-    points = 0
-
     for j, short in enumerate(SNAPSHOT_COLUMNS):
         new_col, old_col = columns[j], live["d"][j]
-        n = 0
         if short in DICT_COLUMNS:
             new_table, old_table = dicts[short], live_dicts.get(short, [])
-            for i, k in pairs:
-                if _dict_at(new_col[i], new_table) != _dict_at(old_col[k], old_table):
-                    moved[i] = 1
-                    n += 1
+            compared = ((i, _dict_at(new_col[i], new_table), _dict_at(old_col[k], old_table))
+                        for i, k in pairs)
         else:
-            for i, k in pairs:
-                if new_col[i] != old_col[k]:
-                    moved[i] = 1
-                    n += 1
-        if n:
-            by_column[short] = n
-            points += n
+            compared = ((i, new_col[i], old_col[k]) for i, k in pairs)
+        count = 0
+        for i, new, old in compared:
+            if new != old:
+                moved[i] = 1
+                count += 1
+        if count:
+            by_column[short] = count
 
     added = len(zips) - len(pairs)
     removed = len(live["z"]) - len(pairs)
@@ -408,7 +352,7 @@ def diff(live: dict | None, records: dict, encoded=None) -> dict:
         "status": DIFF_COMPARED,
         "zips": {"total": len(zips), "added": added, "removed": removed,
                  "changed": sum(moved) + added + removed},
-        "data_points": points,
+        "data_points": sum(by_column.values()),
         # One column moving for every ZIP is a renamed column or lost scale, not a market.
         "by_column": dict(sorted(by_column.items(), key=lambda kv: (-kv[1], kv[0]))),
     }
@@ -427,29 +371,19 @@ def _encode(value, scale: float) -> int:
     return v
 
 
-def _build_dicts(records: dict) -> dict[str, list[str]]:
-    """Sorted value lists for the four string columns. Codes index into these."""
-    out = {}
-    for short in DICT_COLUMNS:
-        key = SOURCE_OF[short]
-        seen = {r[key] for r in records.values() if r.get(key)}
-        out[short] = sorted(seen)
-    return out
-
-
 def encode_columns(records: dict) -> tuple[list[str], dict[str, list[str]], list[list[int]]]:
     """(zips, dicts, columns): exactly the ints `write_snapshot` ships."""
     zips = sorted(records)
-    dicts = _build_dicts(records)
-    code_of = {short: {v: i for i, v in enumerate(vals)} for short, vals in dicts.items()}
-
+    rows = [records[z] for z in zips]
+    dicts: dict[str, list[str]] = {}
     columns: list[list[int]] = []
     for short, key, scale in COLUMNS:
         if short in DICT_COLUMNS:
-            table = code_of[short]
-            columns.append([table.get(records[z].get(key), NULL_SENTINEL) for z in zips])
+            dicts[short] = sorted({row[key] for row in rows if row.get(key)})
+            codes = {value: i for i, value in enumerate(dicts[short])}
+            columns.append([codes.get(row.get(key), NULL_SENTINEL) for row in rows])
         else:
-            columns.append([_encode(records[z].get(key), scale) for z in zips])
+            columns.append([_encode(row.get(key), scale) for row in rows])
 
     # Decoded bbox span check: the 1e4 scale was once applied twice.
     from .geom import assert_bbox_scale
@@ -473,7 +407,6 @@ def payload_digest(payload: dict) -> str:
     blob = json.dumps({k: payload[k] for k in DIGEST_KEYS if k in payload},
                       sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
-
 
 
 def write_snapshot(records: dict, out_path: Path, envelope: dict, encoded=None) -> dict:
@@ -507,77 +440,51 @@ def write_snapshot(records: dict, out_path: Path, envelope: dict, encoded=None) 
 
 
 def _assert_encoder_contracts(payload: dict, zips: list[str]) -> None:
-    """CONTRACT tier. Each of these has a matching frontend assumption."""
     f, d = payload["f"], payload["d"]
-
-    if f != SNAPSHOT_COLUMNS:
-        raise PipelineError("snapshot: f does not match SNAPSHOT_COLUMNS")
-    if len(f) != 49:
-        raise PipelineError(f"snapshot: f has {len(f)} names, expected 49")
-    if len(d) != len(f):
-        raise PipelineError(f"snapshot: {len(d)} columns for {len(f)} names")
-    bad = [f[j] for j, col in enumerate(d) if len(col) != len(zips)]
-    if bad:
-        raise PipelineError(f"snapshot: column(s) {bad} are not len(z) = {len(zips):,}")
-
-    missing = [n for n in f if n not in payload["scales"]]
-    if missing:
-        raise PipelineError(f"snapshot: no scale declared for {missing}")
-
-    if any(len(z) != 5 or not z.isdigit() for z in zips):
-        raise PipelineError("snapshot: z contains a ZIP that is not 5 digits — leading zeros lost")
-    if zips != sorted(set(zips)):
-        raise PipelineError("snapshot: z is not sorted and unique")
+    require(f == SNAPSHOT_COLUMNS, "snapshot: f does not match SNAPSHOT_COLUMNS")
+    require(len(f) == 49, f"snapshot: f has {len(f)} names, expected 49")
+    require(len(d) == len(f), f"snapshot: {len(d)} columns for {len(f)} names")
+    bad = [short for short, col in zip(f, d) if len(col) != len(zips)]
+    require(not bad, f"snapshot: column(s) {bad} are not len(z) = {len(zips):,}")
+    missing = [short for short in f if short not in payload["scales"]]
+    require(not missing, f"snapshot: no scale declared for {missing}")
+    require(all(len(z) == 5 and z.isdigit() for z in zips),
+            "snapshot: z contains a ZIP that is not 5 digits — leading zeros lost")
+    require(zips == sorted(set(zips)), "snapshot: z is not sorted and unique")
 
     for short, table in payload["dicts"].items():
         j = f.index(short)
         over = [c for c in d[j] if c != NULL_SENTINEL and not 0 <= c < len(table)]
-        if over:
-            raise PipelineError(
-                f"snapshot: {short} has {len(over)} code(s) outside its dictionary "
-                f"of {len(table)}"
-            )
+        require(not over,
+                f"snapshot: {short} has {len(over)} code(s) outside its dictionary of {len(table)}")
 
     breaks = payload.get("breaks", {})
     classes = payload.get("classes")
     for short, edges in breaks.items():
-        if short not in f:
-            raise PipelineError(f"snapshot: breaks names {short!r}, which is not a column")
-        if len(edges) != classes - 1:
-            raise PipelineError(
-                f"snapshot: breaks[{short}] has {len(edges)} edges, expected {classes - 1}"
-            )
+        require(short in f, f"snapshot: breaks names {short!r}, which is not a column")
+        require(len(edges) == classes - 1,
+                f"snapshot: breaks[{short}] has {len(edges)} edges, expected {classes - 1}")
     unpainted = set(breaks) - set(PAINTED_SHORT.values())
-    if unpainted:
-        raise PipelineError(
+    require(not unpainted,
             f"snapshot: breaks carries unpainted column(s) {sorted(unpainted)} — a "
-            f"legend that does not exist"
-        )
+            "legend that does not exist")
 
     # Upstream clamps s2l to [50, 200]; abv reaches 100.04.
     for short, lo, hi in (("s2l", 50.0, 200.0), ("abv", 0.0, 101.0)):
         j, scale = f.index(short), payload["scales"][short]
         off = [v for v in d[j] if v != NULL_SENTINEL and not lo <= v / scale <= hi]
-        if off:
-            raise PipelineError(
-                f"snapshot: {short} has {len(off)} value(s) outside [{lo}, {hi}]: "
-                f"{[v / scale for v in off[:3]]}"
-            )
+        require(not off, f"snapshot: {short} has {len(off)} value(s) outside [{lo}, {hi}]: "
+                         f"{[v / scale for v in off[:3]]}")
 
 
 def _assert_payload_matches_records(payload: dict, records: dict, sample: int = 200) -> None:
-    """Check scales, sentinel, and dictionaries using exact encoded integers.
-
-    Include real zeros and nulls so sentinel errors cannot hide in the sample.
-    """
     f, z, d = payload["f"], payload["z"], payload["d"]
     sentinel = payload["null_sentinel"]
     scales, dicts = payload["scales"], payload["dicts"]
     row_of = {zip_code: i for i, zip_code in enumerate(z)}
 
-    zeros: list[str] = []
-    nulls: list[str] = []
-    probe = None
+    # Include real zeros and nulls so the sentinel cannot collapse them unnoticed.
+    zeros, nulls, probe = [], [], None
     for short in f:
         if short in dicts:
             continue
@@ -599,7 +506,6 @@ def _assert_payload_matches_records(payload: dict, records: dict, sample: int = 
             "round-trip: only %d ZIPs and no column with both a real 0 and a null; "
             "the null/zero distinction is untested on this input", len(z),
         )
-        zeros, nulls = [], []
 
     picks = list(dict.fromkeys(zeros + nulls + z[:: max(1, len(z) // sample)]))
     for zip_code in picks:
@@ -608,31 +514,20 @@ def _assert_payload_matches_records(payload: dict, records: dict, sample: int = 
         for j, short in enumerate(f):
             raw = d[j][i]
             want = rec.get(SOURCE_OF[short])
+            prefix = f"snapshot round-trip: {zip_code} {short}"
             if short in dicts:
                 got = dicts[short][raw] if raw != sentinel else None
-                if want != got:
-                    raise PipelineError(
-                        f"snapshot round-trip: {zip_code} {short}: {want!r} != {got!r}"
-                    )
-                continue
-            if want is None:
-                if raw != sentinel:
-                    raise PipelineError(
-                        f"snapshot round-trip: {zip_code} {short} is null in memory "
-                        f"but encoded as {raw}, not the sentinel"
-                    )
-                continue
-            if raw == sentinel:
-                raise PipelineError(
-                    f"snapshot round-trip: {zip_code} {short} is {want!r} in memory "
-                    f"but encoded as the null sentinel"
-                )
-            if raw != _encode(want, scales[short]):
-                raise PipelineError(
-                    f"snapshot round-trip: {zip_code} {short}: {want!r} at scale "
-                    f"{scales[short]} should encode to {_encode(want, scales[short])}, "
-                    f"file has {raw}"
-                )
+                require(want == got, f"{prefix}: {want!r} != {got!r}")
+            elif want is None:
+                require(raw == sentinel,
+                        f"{prefix} is null in memory but encoded as {raw}, not the sentinel")
+            else:
+                require(raw != sentinel,
+                        f"{prefix} is {want!r} in memory but encoded as the null sentinel")
+                scale = scales[short]
+                expected = _encode(want, scale)
+                require(raw == expected,
+                        f"{prefix}: {want!r} at scale {scale} should encode to {expected}, file has {raw}")
 
     log.info(
         "Round-trip: %s ZIPs x %d columns, null/zero probed on %r",

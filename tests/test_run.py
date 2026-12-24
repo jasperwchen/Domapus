@@ -1,18 +1,5 @@
-"""`run()` start to finish, offline, on a generated release.
-
-Generated rather than cut from the feed: `serialize.validate` refuses a period more than 120
-days old, so a committed file would start failing within months, and the stages need more
-than the 13 x 11 sample (noise fits lags 1-7, classing needs 14 rankable ZIPs, spatial a
-k = 32 graph). The ZIPs, their metadata and their geometry are real (60 Denver ZCTAs). The
-values are drawn to the shapes the stages assume: prices that rise with latitude and
-longitude, so Moran's I has clusters to find; log sale price noise of K / sqrt(sales) with
-K = 0.6; and every feed YoY computed from the published levels in the feed's own units
-(percent, points, whole days, months x 100), so the scale vote and the reconciliation agree.
-"""
-
 import csv
 import hashlib
-import json
 import shutil
 from datetime import date, timedelta
 from pathlib import Path
@@ -20,23 +7,17 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from conftest import (
+    ROOT, SAMPLE_2026_08, Response, feed_header, month_end, months_back, read_json, write_json,
+)
+
 import pipeline.__main__ as main
 from pipeline import serialize, sources
 
-ROOT = Path(__file__).resolve().parent.parent
-HEADER_SOURCE = ROOT / "tests" / "fixtures" / "redfin_sample_2026_08.csv"
 PERIODS = 16
 ZHVI_MONTHS = 96
 K = 0.6
-
-
-def _month_end(d: date) -> date:
-    return (d.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
-
-
-def _months_back(end: date, n: int) -> date:
-    y, m = divmod(end.year * 12 + end.month - 1 - n, 12)
-    return _month_end(date(y, m + 1, 1))
+URL_LABEL = {sources.REDFIN_URL: "redfin", sources.ZHVI_URL: "zhvi"}
 
 
 def _denver(n: int) -> list[dict]:
@@ -48,7 +29,6 @@ def _denver(n: int) -> list[dict]:
 
 
 def _levels(rng, meta):
-    """[period][zip] -> {key: published value}, rounded as the feed rounds them."""
     lat = np.array([float(r["lat"]) for r in meta])
     lng = np.array([float(r["lng"]) for r in meta])
     gradient = 0.5 * (lat - lat.mean()) / lat.std() + 0.3 * (lng - lng.mean()) / lng.std()
@@ -90,39 +70,27 @@ def _levels(rng, meta):
     return out
 
 
-# Feed header -> (our key, how its YoY is published). Levels use the key alone.
-YOY_KIND = {
-    "HOMES SOLD YOY (%)": ("homes_sold", "pct"),
-    "MEDIAN SALE PRICE NSA YOY (%)": ("median_sale_price", "pct"),
-    "MEDIAN DAYS ON MARKET YOY (DAYS)": ("median_dom", "days"),
-    "AVERAGE SALE TO LIST RATIO YOY (PPTS)": ("avg_sale_to_list_ratio", "ppts"),
-    "SHARE SOLD ABOVE ORIGINAL LIST YOY (PPTS)": ("sold_above_list", "ppts"),
-    "NEW LISTINGS YOY (%)": ("new_listings", "pct"),
-    "ACTIVE LISTINGS YOY (%)": ("active_listings", "pct"),
-    "INVENTORY YOY (%)": ("inventory", "pct"),
-    "PENDING SALES YOY (%)": ("pending_sales", "pct"),
-    "MEDIAN NEW LISTING PRICE YOY (%)": ("median_list_price", "pct"),
-    "MEDIAN NEW LISTING PRICE PER SQ.FT. YOY (%)": ("median_list_ppsf", "pct"),
-    "MEDIAN SALE PRICE PER SQ.FT. YOY (%)": ("median_ppsf", "pct"),
-    "MONTHS OF SUPPLY YOY (%)": ("months_of_supply", "mos_x100"),
-    "PERCENT OFF MARKET IN TWO WEEKS YOY (PPTS)": ("off_market_in_two_weeks", "ppts"),
-}
-LEVEL_OF = {
-    "HOMES SOLD": "homes_sold",
-    "MEDIAN SALE PRICE NSA ($)": "median_sale_price",
-    "MEDIAN DAYS ON MARKET (DAYS)": "median_dom",
-    "AVERAGE SALE TO LIST RATIO (%)": "avg_sale_to_list_ratio",
-    "SHARE SOLD ABOVE ORIGINAL LIST (%)": "sold_above_list",
-    "NEW LISTINGS": "new_listings",
-    "ACTIVE LISTINGS": "active_listings",
-    "INVENTORY": "inventory",
-    "PENDING SALES": "pending_sales",
-    "MEDIAN NEW LISTING PRICE ($)": "median_list_price",
-    "MEDIAN NEW LISTING PRICE PER SQ.FT. ($)": "median_list_ppsf",
-    "MEDIAN SALE PRICE PER SQ.FT. ($)": "median_ppsf",
-    "MONTHS OF SUPPLY": "months_of_supply",
-    "PERCENT OFF MARKET IN TWO WEEKS (%)": "off_market_in_two_weeks",
-}
+# Independent of the production bindings, with the 2026-08 supply scale.
+HEADERS = [
+    ("homes_sold", "HOMES SOLD", "HOMES SOLD YOY (%)", "pct"),
+    ("median_sale_price", "MEDIAN SALE PRICE NSA ($)", "MEDIAN SALE PRICE NSA YOY (%)", "pct"),
+    ("median_dom", "MEDIAN DAYS ON MARKET (DAYS)", "MEDIAN DAYS ON MARKET YOY (DAYS)", "days"),
+    ("avg_sale_to_list_ratio", "AVERAGE SALE TO LIST RATIO (%)",
+     "AVERAGE SALE TO LIST RATIO YOY (PPTS)", "ppts"),
+    ("sold_above_list", "SHARE SOLD ABOVE ORIGINAL LIST (%)",
+     "SHARE SOLD ABOVE ORIGINAL LIST YOY (PPTS)", "ppts"),
+    ("new_listings", "NEW LISTINGS", "NEW LISTINGS YOY (%)", "pct"),
+    ("active_listings", "ACTIVE LISTINGS", "ACTIVE LISTINGS YOY (%)", "pct"),
+    ("inventory", "INVENTORY", "INVENTORY YOY (%)", "pct"),
+    ("pending_sales", "PENDING SALES", "PENDING SALES YOY (%)", "pct"),
+    ("median_list_price", "MEDIAN NEW LISTING PRICE ($)", "MEDIAN NEW LISTING PRICE YOY (%)", "pct"),
+    ("median_list_ppsf", "MEDIAN NEW LISTING PRICE PER SQ.FT. ($)",
+     "MEDIAN NEW LISTING PRICE PER SQ.FT. YOY (%)", "pct"),
+    ("median_ppsf", "MEDIAN SALE PRICE PER SQ.FT. ($)", "MEDIAN SALE PRICE PER SQ.FT. YOY (%)", "pct"),
+    ("months_of_supply", "MONTHS OF SUPPLY", "MONTHS OF SUPPLY YOY (%)", "mos_x100"),
+    ("off_market_in_two_weeks", "PERCENT OFF MARKET IN TWO WEEKS (%)",
+     "PERCENT OFF MARKET IN TWO WEEKS YOY (PPTS)", "ppts"),
+]
 
 
 def _yoy(kind: str, now, before) -> str:
@@ -136,8 +104,7 @@ def _yoy(kind: str, now, before) -> str:
 
 
 def _write_month(d: Path, header, zips, levels, zhvi, latest: date, keep: int) -> dict:
-    """The feed as it stood when period `keep - 1` was the newest."""
-    ends = [_months_back(latest, PERIODS - 1 - t) for t in range(keep)]
+    ends = [months_back(latest, PERIODS - 1 - t) for t in range(keep)]
     newest = ends[-1]
     redfin_csv = d / f"redfin-{newest:%Y-%m}.csv"
     with redfin_csv.open("w", encoding="utf-8", newline="") as fh:
@@ -145,7 +112,7 @@ def _write_month(d: Path, header, zips, levels, zhvi, latest: date, keep: int) -
         w.writerow(header)
         # Newest first, as the feed ships it; ingest refuses any other order.
         for t, end in reversed(list(enumerate(ends))):
-            begin = _months_back(end, 2).replace(day=1)
+            begin = months_back(end, 2).replace(day=1)
             for i, z in enumerate(zips):
                 cells = {
                     "LAST UPDATED": (newest + timedelta(days=3)).isoformat(),
@@ -154,11 +121,10 @@ def _write_month(d: Path, header, zips, levels, zhvi, latest: date, keep: int) -
                     "REGION ID": str(9000 + i), "REGION TYPE": "Zip", "REGION NAME": z,
                     "METRO": "Denver, CO metro area",
                 }
-                for h, key in LEVEL_OF.items():
-                    cells[h] = str(levels[t][z][key])
-                for h, (key, kind) in YOY_KIND.items():
-                    cells[h] = (_yoy(kind, levels[t][z][key], levels[t - 12][z][key])
-                                if t >= 12 else "NA")
+                for key, level, yoy, kind in HEADERS:
+                    cells[level] = str(levels[t][z][key])
+                    cells[yoy] = (_yoy(kind, levels[t][z][key], levels[t - 12][z][key])
+                                  if t >= 12 else "NA")
                 w.writerow([cells.get(h, "NA") for h in header])
 
     months = ZHVI_MONTHS - (PERIODS - keep)
@@ -166,7 +132,7 @@ def _write_month(d: Path, header, zips, levels, zhvi, latest: date, keep: int) -
     with zhvi_csv.open("w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["RegionID", "RegionName",
-                    *(_months_back(newest, months - 1 - m).isoformat() for m in range(months))])
+                    *(months_back(newest, months - 1 - m).isoformat() for m in range(months))])
         for i, z in enumerate(zips):
             w.writerow([str(7000 + i), z, *(f"{x:.0f}" for x in zhvi[z][:months])])
     return {"redfin": redfin_csv, "zhvi": zhvi_csv}
@@ -174,19 +140,19 @@ def _write_month(d: Path, header, zips, levels, zhvi, latest: date, keep: int) -
 
 @pytest.fixture(scope="module")
 def release(tmp_path_factory) -> dict:
-    """Two consecutive monthly feeds ending last month, plus trimmed ZCTA inputs."""
+    """Use real Denver ZCTAs and recent synthetic panels so freshness checks keep working."""
     d = tmp_path_factory.mktemp("release")
     rng = np.random.default_rng(20260924)
     meta = _denver(60)
     zips = [r["zcta"] for r in meta]
-    latest = _month_end(date.today().replace(day=1) - timedelta(days=1))
+    latest = month_end(date.today().replace(day=1) - timedelta(days=1))
     levels = _levels(rng, meta)
     zhvi = {
         z: np.exp(np.log(levels[0][z]["median_sale_price"] * 0.8)
                   + np.cumsum(rng.uniform(0.001, 0.006) + rng.normal(0, 0.004, ZHVI_MONTHS)))
         for z in zips
     }
-    header = HEADER_SOURCE.read_text(encoding="utf-8").splitlines()[0].split(",")
+    header = feed_header(SAMPLE_2026_08)
 
     with (d / "zcta-meta.csv").open("w", encoding="utf-8", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(meta[0]))
@@ -199,7 +165,7 @@ def release(tmp_path_factory) -> dict:
         encoding="utf-8",
     )
     return {
-        "dir": d, "header": header,
+        "dir": d,
         "previous": _write_month(d, header, zips, levels, zhvi, latest, PERIODS - 1),
         "current": _write_month(d, header, zips, levels, zhvi, latest, PERIODS),
     }
@@ -207,7 +173,6 @@ def release(tmp_path_factory) -> dict:
 
 @pytest.fixture
 def site(tmp_path, release, monkeypatch) -> Path:
-    """`run()` pointed at a scratch build/ and public/data/, with the generated inputs."""
     public = tmp_path / "public" / "data"
     public.mkdir(parents=True)
     monkeypatch.setattr(main, "BUILD", tmp_path / "build")
@@ -220,8 +185,7 @@ def site(tmp_path, release, monkeypatch) -> Path:
 
 def _built(site: Path) -> tuple[dict, dict]:
     build = site / "build"
-    return (json.loads((build / "manifest.json").read_text(encoding="utf-8")),
-            json.loads((build / "zip-data.json").read_text(encoding="utf-8")))
+    return read_json(build / "manifest.json"), read_json(build / "zip-data.json")
 
 
 def _run_and_publish(site: Path, feed: dict) -> tuple[dict, dict]:
@@ -231,33 +195,28 @@ def _run_and_publish(site: Path, feed: dict) -> tuple[dict, dict]:
     return _built(site)
 
 
-def _fake_upstream(monkeypatch, header: list[str]) -> dict:
-    """Probes that answer without the network, and downloads that must not happen."""
-    probes = {label: {"etag": f"{label}-etag", "content_length": 1234,
-                      "probe_sha256": label, "first_row": label,
-                      "header": ",".join(f'"{h}"' for h in header)}
-              for label in ("redfin", "zhvi")}
-    url_label = {sources.REDFIN_URL: "redfin", sources.ZHVI_URL: "zhvi"}
-    monkeypatch.setattr(sources, "probe", lambda url, label: probes[url_label[url]])
-
-    def no_network(*_a, **_k):
-        raise AssertionError("the run tried to download")
-    monkeypatch.setattr(sources, "download", no_network)
-    monkeypatch.setattr(sources, "fetch_bytes", no_network)
-    return {label: sources.fingerprint(p) for label, p in probes.items()}
+@pytest.fixture
+def upstream(release, monkeypatch):
+    bodies = {label: path.read_bytes() for label, path in release["current"].items()}
+    probes = {label: {"etag": f"{label}-2", "content_length": len(body),
+                      "probe_sha256": hashlib.sha256(body[:sources.PROBE_BYTES]).hexdigest(),
+                      "header": body.split(b"\n", 1)[0].decode(), "first_row": ""}
+              for label, body in bodies.items()}
+    monkeypatch.setattr(sources, "probe", lambda url, label: probes[URL_LABEL[url]])
+    return bodies, {label: sources.fingerprint(probe) for label, probe in probes.items()}
 
 
 def test_a_first_run_builds_every_stage(site, release):
     assert main.run(release["current"]["redfin"], release["current"]["zhvi"], skip_probe=True) == 0
 
-    receipts = {p.stem.removesuffix("_report"): json.loads(p.read_text(encoding="utf-8"))["status"]
+    receipts = {p.stem.removesuffix("_report"): read_json(p)["status"]
                 for p in (site / "build").glob("*_report.json")}
     assert receipts == {s: "ok" for s in (
         "s0_probe", "s1_acquire", "s2_ingest", "s3_assemble", "s4_gate", "s5_noise",
         "s5b_forecast", "s5c_spatial", "s6_classify", "s7_paint", "s8_history")}
 
     manifest, snap = _built(site)
-    ingest = json.loads((site / "build" / "s2_ingest_report.json").read_text())
+    ingest = read_json(site / "build" / "s2_ingest_report.json")
     quality = manifest["redfin"]["price_quality"]
     assert quality["invalid_cells"] == ingest["redfin"]["price_quality"]["invalid_cells"]
     assert quality["latest_affected"] == [
@@ -277,25 +236,20 @@ def test_override_reason_reaches_manifest_verbatim(site, release):
     _, snapshot = _run_and_publish(site, release["previous"])
     price_column = snapshot["f"].index("msp")
     snapshot["d"][price_column] = [value // 100 for value in snapshot["d"][price_column]]
-    main.LIVE_SNAPSHOT.write_text(json.dumps(snapshot), encoding="utf-8")
+    write_json(main.LIVE_SNAPSHOT, snapshot)
     reason = '  Fixture correction: "$(printf unsafe)"\nSecond line: \'quoted\' \\ path  '
 
     assert main.run(release["current"]["redfin"], release["current"]["zhvi"],
                     skip_probe=True, override_gate=True, override_reason=reason) == 0
 
     manifest, _ = _built(site)
-    receipt = json.loads((site / "build" / "s4_gate_report.json").read_text())
+    receipt = read_json(site / "build" / "s4_gate_report.json")
     assert manifest["gate"]["failures"]
     assert manifest["gate"]["overridden"] is True
     assert manifest["gate"]["reason"] == receipt["reason"] == reason
 
 
 def test_a_same_month_rebuild_keeps_the_holds_and_the_digest(site, release):
-    """Last month, this month, then this month again: what a `force_rebuild` dispatch does.
-
-    The rebuild must not treat the live release as last month. If it did, it would release
-    every hold early and change the digest over unchanged data, and the workflow would
-    commit and deploy a release that differs only in which outliers are drawn."""
     _run_and_publish(site, release["previous"])
     manifest, snap = _run_and_publish(site, release["current"])
     held = manifest["spatial"]["held"]
@@ -310,51 +264,34 @@ def test_a_same_month_rebuild_keeps_the_holds_and_the_digest(site, release):
     assert again["content_changed"] is False
 
 
-def test_an_unchanged_upstream_exits_before_downloading(site, release, monkeypatch):
-    fingerprints = _fake_upstream(monkeypatch, release["header"])
-    (site / "public" / "data" / "manifest.json").write_text(
-        json.dumps({"fingerprints": fingerprints}), encoding="utf-8")
+def test_an_unchanged_upstream_exits_before_downloading(site, upstream, monkeypatch):
+    _, fingerprints = upstream
+    write_json(main.LIVE_MANIFEST, {"fingerprints": fingerprints})
 
+    def no_download(*args, **kwargs):
+        pytest.fail("the run tried to download")
+
+    monkeypatch.setattr(sources, "download", no_download)
+    monkeypatch.setattr(sources, "fetch_bytes", no_download)
     assert main.run(None, None, skip_probe=False) == 0
     assert [p.name for p in (site / "build").iterdir()] == ["s0_probe_report.json"]
-    s0 = json.loads((site / "build" / "s0_probe_report.json").read_text(encoding="utf-8"))
+    s0 = read_json(site / "build" / "s0_probe_report.json")
     assert s0["unchanged"] is True
 
 
-def test_a_local_file_never_carries_upstreams_fingerprint(site, release, monkeypatch):
-    """A local Redfin file is not what upstream serves now. Stamping upstream's fingerprint on
-    it made the next scheduled run believe it already had the current release."""
-    fingerprints = _fake_upstream(monkeypatch, release["header"])
-    zhvi_bytes = release["current"]["zhvi"].read_bytes()
-    monkeypatch.setattr(sources, "fetch_bytes", lambda url, label, **kwargs: zhvi_bytes)
-    (site / "public" / "data" / "manifest.json").write_text(
-        json.dumps({"fingerprints": {"redfin": "older", "zhvi": "older"}}), encoding="utf-8")
-
-    assert main.run(release["current"]["redfin"], None, skip_probe=False) == 0
-    assert _built(site)[0]["fingerprints"] == {"zhvi": fingerprints["zhvi"]}
-
-
 @pytest.mark.parametrize("local", [set(), {"redfin"}, {"zhvi"}, {"redfin", "zhvi"}])
-def test_acquired_release_identity_matches_only_remote_inputs(site, release, monkeypatch, local):
-    from test_audit_pipeline import Response
-
-    bodies = {label: release["current"][label].read_bytes() for label in ("redfin", "zhvi")}
-    probes = {label: {"etag": f"{label}-2", "content_length": len(body),
-                      "probe_sha256": hashlib.sha256(body[:sources.PROBE_BYTES]).hexdigest(),
-                      "header": body.split(b"\n", 1)[0].decode(), "first_row": ""}
-              for label, body in bodies.items()}
-    monkeypatch.setattr(sources, "probe", lambda url, label: probes[label])
+def test_acquired_release_identity_matches_only_remote_inputs(site, release, upstream, monkeypatch, local):
+    bodies, fingerprints = upstream
+    write_json(main.LIVE_MANIFEST, {"fingerprints": {"redfin": "older", "zhvi": "older"}})
 
     def get(url, **kwargs):
-        label = "redfin" if url == sources.REDFIN_URL else "zhvi"
+        label = URL_LABEL[url]
         assert label not in local
-        response = Response(bodies[label], f'"{label}-2"')
-        response.url = url
-        return response
+        return Response(bodies[label], f'"{label}-2"', url)
 
     monkeypatch.setattr(sources.requests, "get", get)
     assert main.run(release["current"]["redfin"] if "redfin" in local else None,
                     release["current"]["zhvi"] if "zhvi" in local else None, False) == 0
     assert _built(site)[0]["fingerprints"] == {
-        label: sources.fingerprint(probe) for label, probe in probes.items() if label not in local
+        label: fingerprint for label, fingerprint in fingerprints.items() if label not in local
     }

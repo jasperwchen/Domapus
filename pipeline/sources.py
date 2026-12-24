@@ -1,9 +1,4 @@
-"""Acquisition: HEAD probe, download, integrity.
-
-- No range-GET for data: S3 returns the whole-object ETag on a 206, so a partial download
-  could not be verified.
-- MD5-vs-ETag applies to Redfin only. Zillow's ETag is multipart (MD5 of MD5s).
-"""
+"""Full-body downloads for integrity; multipart ETags are not body MD5s."""
 
 import csv
 import hashlib
@@ -49,7 +44,6 @@ def _check_host(url: str, label: str) -> None:
 
 
 def probe(url: str, label: str) -> dict:
-    """HEAD plus a 1 MB shape probe. Cheap; nothing derived from it is published."""
     r = requests.head(url, timeout=60, allow_redirects=True)
     r.raise_for_status()
     _check_host(r.url, label)
@@ -81,13 +75,7 @@ def probe(url: str, label: str) -> dict:
 
 
 def probe_header(info: dict) -> list[str]:
-    """The probe's `header` line as column names.
-
-    `info["header"]` is the file's first line verbatim, and Redfin quotes every field, so
-    splitting on commas leaves `'"LAST UPDATED"'` and matches nothing. pyarrow strips the
-    quotes when it reads the real file, so anything comparing the probed header against the
-    ingested one has to strip them the same way.
-    """
+    """Parse the quoted CSV header exactly as the full reader does."""
     return next(csv.reader([info["header"]]), [])
 
 
@@ -102,7 +90,6 @@ def _verify_identity(headers, body_prefix: bytes, size: int, expected: dict, lab
 
 def download(url: str, dest: Path, label: str, expect_bytes: int | None = None,
              verify_md5: str | None = None, *, expected_probe: dict | None = None) -> dict:
-    """Stream to disk with a total-elapsed watchdog and a throughput floor."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     md5 = hashlib.md5()
     start = time.monotonic()
@@ -152,7 +139,6 @@ def download(url: str, dest: Path, label: str, expect_bytes: int | None = None,
 
 
 def fetch_bytes(url: str, label: str, *, expected_probe: dict | None = None) -> bytes:
-    """Whole-body GET for the small source. No MD5 contract — see module docstring."""
     r = requests.get(url, timeout=600)
     r.raise_for_status()
     _check_host(r.url, label)
@@ -164,13 +150,11 @@ def fetch_bytes(url: str, label: str, *, expected_probe: dict | None = None) -> 
 
 
 def is_multipart_etag(etag: str) -> bool:
-    """`<hex>-<n>` means a multipart upload: an MD5-of-MD5s, never the body digest."""
     return "-" in etag
 
 
 def fingerprint(probe_info: dict) -> str:
-    """Identity of the upstream bytes. Excludes Last-Modified and LAST UPDATED, which change
-    on republish without content changing."""
+    """Exclude Last-Modified and LAST UPDATED, which can change on republish."""
     parts = "|".join(str(probe_info.get(k, "")) for k in
                      ("etag", "content_length", "probe_sha256", "first_row"))
     return hashlib.sha256(parts.encode("utf-8")).hexdigest()[:16]

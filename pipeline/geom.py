@@ -1,18 +1,10 @@
-"""Polygon anchor and bbox per ZCTA, from `public/data/zcta-geom.csv`.
-
-  lon, lat      an inner point (mapshaper `-points inner`), inside the polygon unlike a centroid
-  bw bs be bn   bounds captured before simplification
-
-Auto-scale needs real bounds: a 0.01 degree box around centroids dropped every large rural
-ZCTA out of its own viewport. The wire carries int32 offsets at x1e4; the widest ZCTA (99503,
-8.3966 degrees) is 83,966, beyond int16.
-"""
+"""Real ZCTA polygon anchors and bounds."""
 
 import csv
 import logging
 from pathlib import Path
 
-from .contracts import PipelineError, assert_zip_format
+from .contracts import PipelineError, assert_zip_format, require
 
 log = logging.getLogger(__name__)
 
@@ -24,7 +16,6 @@ LAT_RANGE = (17.0, 72.0)
 
 
 def load(path: Path) -> dict:
-    """Returns {zip: {lon, lat, bw, bs, be, bn}}, all floats in degrees."""
     if not path.exists():
         raise PipelineError(
             f"geometry sidecar missing: {path}. Build it with "
@@ -46,12 +37,10 @@ def load(path: Path) -> dict:
                 rec = {c: float(row[c]) for c in COLUMNS[1:]}
             except (TypeError, ValueError) as e:
                 raise PipelineError(f"{path.name}: ZIP {z!r} has a non-numeric column") from e
-            if z in out:
-                raise PipelineError(f"{path.name}: ZCTA5CE20 {z!r} appears twice")
+            require(z not in out, f"{path.name}: ZCTA5CE20 {z!r} appears twice")
             out[z] = rec
 
-    if not out:
-        raise PipelineError(f"{path.name} is empty")
+    require(bool(out), f"{path.name} is empty")
 
     assert_zip_format(list(out), f"{path.name} ZCTA5CE20")
     _assert_boxes(out, path.name)
@@ -61,8 +50,7 @@ def load(path: Path) -> dict:
 
 
 def _assert_boxes(rows: dict, name: str) -> None:
-    """Every box is in range, non-degenerate and contains its anchor. The anchor and bounds
-    come from separate mapshaper passes, so an anchor outside its box is a join error."""
+    """Anchor and bbox come from separate geometry passes; check feature identity."""
     bad_range, degenerate, outside = [], [], []
     for z, r in rows.items():
         if not (LON_RANGE[0] <= r["lon"] <= LON_RANGE[1]
@@ -95,17 +83,15 @@ MAX_SPAN_DEG = 10.0
 
 
 def assert_bbox_scale(columns: dict[str, list[int]], scale: float, null: int) -> float:
-    """Refuse a build whose decoded boxes exceed `MAX_SPAN_DEG`. The scale was once applied
-    twice, every box spanned ~1,500 degrees, and auto-scale silently sampled everything.
-    Returns the widest span."""
+    """Double scaling once made every box span about 1,500 degrees."""
     bw, bs, be, bn = (columns[k] for k in ("bw", "bs", "be", "bn"))
     widest = 0.0
-    for i in range(len(bw)):
-        if null in (bw[i], bs[i], be[i], bn[i]):
-            continue
-        span = max((be[i] - bw[i]) / scale, (bn[i] - bs[i]) / scale)
-        if span > widest:
-            widest = span
+    for i, west in enumerate(bw):
+        south, east, north = bs[i], be[i], bn[i]
+        if null not in (west, south, east, north):
+            span = max((east - west) / scale, (north - south) / scale)
+            if span > widest:
+                widest = span
     if widest > MAX_SPAN_DEG:
         raise PipelineError(
             f"bbox scale check failed: widest decoded box is {widest:,.1f} degrees, "
@@ -118,8 +104,9 @@ def assert_bbox_scale(columns: dict[str, list[int]], scale: float, null: int) ->
 
 
 def offsets(rec: dict | None, lon: float | None, lat: float | None) -> tuple:
-    """Bbox as four offsets in DEGREES from the shipped anchor, or four Nones. The x1e4 scale
-    belongs to `serialize.COLUMNS` only."""
+    """Offsets are in degrees; serialize.COLUMNS alone applies 1e4."""
+    # Use int32 because the widest ZCTA (99503, 8.3966 degrees) scales to 83,966 at x1e4.
+    # That exceeds int16.
     if rec is None or lon is None or lat is None:
         return None, None, None, None
     return (

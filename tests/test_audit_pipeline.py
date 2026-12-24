@@ -2,6 +2,8 @@ import hashlib
 
 import pytest
 
+from conftest import Response
+
 from pipeline import changes, gate, serialize, sources
 from pipeline import __main__ as driver
 from pipeline.contracts import PipelineError
@@ -30,20 +32,13 @@ def test_gate_refuses_missing_metric_and_disjoint_zips():
         gate.gate(prices(), {"10002": prices()["10001"]}, {})
 
 
-@pytest.mark.parametrize("damage", ["missing", "length", "columns", "zero", "negative", "nan", "scale_missing"])
+@pytest.mark.parametrize("damage", [
+    {"f": ["zhvi"]}, {"d": [[]]}, {"d": []}, {"scales": {}},
+    *({"scales": {"msp": value}} for value in (0, -1, float("nan"))),
+])
 def test_invalid_snapshot_cannot_supply_a_gate_baseline(damage):
     payload = {"format": serialize.FORMAT, "version": serialize.VERSION,
-               "f": ["msp"], "z": ["10001"], "d": [[100]], "scales": {"msp": 1}}
-    if damage == "missing":
-        payload["f"] = ["zhvi"]
-    elif damage == "length":
-        payload["d"] = [[]]
-    elif damage == "columns":
-        payload["d"] = []
-    elif damage == "scale_missing":
-        payload["scales"] = {}
-    else:
-        payload["scales"]["msp"] = {"zero": 0, "negative": -1, "nan": float("nan")}[damage]
+               "f": ["msp"], "z": ["10001"], "d": [[100]], "scales": {"msp": 1}, **damage}
     _, live = serialize.decode_live(payload, keys={"median_sale_price"})
     assert live == {}
     with pytest.raises(PipelineError, match="could not be decoded"):
@@ -52,29 +47,19 @@ def test_invalid_snapshot_cannot_supply_a_gate_baseline(damage):
                      reason="verified rebuild")["overridden"]
 
 
-class Response:
-    url = sources.ZHVI_URL
-
-    def __init__(self, body, etag):
-        self.content = body
-        self.headers = {"ETag": etag, "Content-Length": str(len(body))}
-
-    def raise_for_status(self):
-        pass
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        pass
-
-    def iter_content(self, chunk_size):
-        yield self.content
+@pytest.fixture(params=[False, True], ids=["body", "stream"])
+def acquire(request, tmp_path):
+    def call(probe):
+        if request.param:
+            path = tmp_path / "feed.csv"
+            sources.download(sources.ZHVI_URL, path, "feed", expected_probe=probe)
+            return path.read_bytes()
+        return sources.fetch_bytes(sources.ZHVI_URL, "feed", expected_probe=probe)
+    return call
 
 
-@pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.parametrize("change", ["etag", "body", "length", "missing_etag"])
-def test_acquisition_rejects_changed_probed_identity(monkeypatch, tmp_path, stream, change):
+@pytest.mark.parametrize("change", ["etag", "body", "length", "missing_etag", None])
+def test_acquisition_checks_probe_identity(monkeypatch, acquire, change):
     body = b"a" * 1200
     probe = {"etag": "multipart-2", "content_length": len(body),
              "probe_sha256": hashlib.sha256(body).hexdigest()}
@@ -85,24 +70,11 @@ def test_acquisition_rejects_changed_probed_identity(monkeypatch, tmp_path, stre
     if change == "missing_etag":
         response.headers.pop("ETag")
     monkeypatch.setattr(sources.requests, "get", lambda *a, **k: response)
-    with pytest.raises(PipelineError, match="identity|probe|bytes"):
-        if stream:
-            sources.download(sources.ZHVI_URL, tmp_path / "feed.csv", "feed", expected_probe=probe)
-        else:
-            sources.fetch_bytes(sources.ZHVI_URL, "feed", expected_probe=probe)
-
-
-@pytest.mark.parametrize("stream", [False, True])
-def test_multipart_identity_is_not_treated_as_body_md5(monkeypatch, tmp_path, stream):
-    body = b"a" * 1200
-    probe = {"etag": "multipart-2", "content_length": len(body),
-             "probe_sha256": hashlib.sha256(body).hexdigest()}
-    monkeypatch.setattr(sources.requests, "get", lambda *a, **k: Response(body, '"multipart-2"'))
-    if stream:
-        sources.download(sources.ZHVI_URL, tmp_path / "feed.csv", "feed", expected_probe=probe)
-        assert (tmp_path / "feed.csv").read_bytes() == body
+    if change is None:
+        assert acquire(probe) == body
     else:
-        assert sources.fetch_bytes(sources.ZHVI_URL, "feed", expected_probe=probe) == body
+        with pytest.raises(PipelineError, match="identity|probe|bytes"):
+            acquire(probe)
 
 
 @pytest.mark.parametrize("redfin,zhvi", [(None, None), ("local.csv", None), (None, "local.csv")])

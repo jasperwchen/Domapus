@@ -8,18 +8,16 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from .contracts import PipelineError, assert_monthly_axis
+from .contracts import PipelineError, assert_monthly_axis, require
 
 log = logging.getLogger(__name__)
 
 
 def axis(tbl, col: str) -> list:
-    """Distinct values of one column, sorted: the axis every dense pivot is laid out on."""
     return sorted(pc.unique(tbl[col]).to_pylist())
 
 
 def zhvi_matrix(zhvi_panel_path) -> tuple[list[str], list[str], np.ndarray]:
-    """(months, zips, [months x zips] ZHVI), NaN where absent."""
     tbl = pq.read_table(zhvi_panel_path, columns=["zip", "month", "zhvi"])
     months, zips = axis(tbl, "month"), axis(tbl, "zip")
     assert_monthly_axis(months, "ZHVI panel")
@@ -28,8 +26,7 @@ def zhvi_matrix(zhvi_panel_path) -> tuple[list[str], list[str], np.ndarray]:
 
 def dense(tbl, row_key: str, col_key: str, value_col: str,
           rows: list[str], cols: list[str]) -> np.ndarray:
-    """One long column as a dense [rows x cols] array, NaN where absent (Arrow lookup, 1.68 s ->
-    0.30 s vs a dict walk). `rows` and `cols` must cover the table, which is checked."""
+    """Arrow lookup reduced pivot time from 1.68 s to 0.30 s."""
     i = pc.index_in(tbl[row_key], value_set=pa.array(rows))
     j = pc.index_in(tbl[col_key], value_set=pa.array(cols))
     if i.null_count or j.null_count:
@@ -46,18 +43,14 @@ def dense(tbl, row_key: str, col_key: str, value_col: str,
 
 
 def verify(panel_path: Path, expected_rows: int) -> dict:
-    """Measure the panel's shape and assert it matches what was written."""
-    if not panel_path.exists():
-        raise PipelineError(f"panel missing: {panel_path}")
+    require(panel_path.exists(), f"panel missing: {panel_path}")
 
     keys = pq.read_table(panel_path, columns=["zip", "period_end"])
-    if keys.num_rows != expected_rows:
-        raise PipelineError(
-            f"panel: wrote {expected_rows:,} rows but the file holds {keys.num_rows:,}"
-        )
+    require(keys.num_rows == expected_rows,
+            f"panel: wrote {expected_rows:,} rows but the file holds {keys.num_rows:,}")
 
-    periods = pc.unique(keys["period_end"]).to_pylist()
-    assert_monthly_axis(sorted(periods), "Redfin panel")
+    periods = axis(keys, "period_end")
+    assert_monthly_axis(periods, "Redfin panel")
     zips = pc.unique(keys["zip"]).to_pylist()
 
     report = {
