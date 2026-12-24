@@ -16,8 +16,7 @@ on:
 permissions:
   contents: write
 
-# deploy.yml and preview.yml both write gh-pages, so they must not race.
-# Queue rather than cancel: a cancelled deploy leaves the site on an older build.
+# Queue both gh-pages writers; cancelling a deploy leaves the old build live.
 concurrency:
   group: gh-pages-write
   cancel-in-progress: false
@@ -75,8 +74,7 @@ jobs:
           mkdir -p public/data/history
           tar -xzf "$RUNNER_TEMP/$ASSET" -C public/data/history
 
-      # CI runs beside this job and nothing waits on it; the frontend tests are what stop a
-      # class-count mismatch with the published data (a grey map) from shipping.
+      # Run tests here too: a class-count mismatch would deploy a grey map.
       - run: npx vitest run
 
       - run: npm run build
@@ -98,7 +96,5 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./dist
           publish_branch: gh-pages
-          # Replace gh-pages rather than adding to it: dist/ carries all of public/,
-          # so keeping history added another copy per push. This also wipes
-          # pr-preview/, which the preview action re-publishes on the next PR push.
+          # Replace gh-pages to avoid another copy of public/ per push; previews are republished on PR pushes.
           force_orphan: true

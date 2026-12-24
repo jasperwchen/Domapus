@@ -34,8 +34,7 @@ jobs:
       - name: Build with preview base path
         if: github.event.action != 'closed'
         env:
-          # Read production data instead of publishing a copy. Previews each carried
-          # their own 92 MB tileset, which put gh-pages at 800 MiB of a 1 GiB limit.
+          # Use production data to avoid a 92 MB tileset copy per preview.
           VITE_DATA_BASE: https://jasperwchen.github.io/Domapus/data/
           PR_NUMBER: ${{ github.event.number }}
         run: |

@@ -1,35 +1,4 @@
-// Load AND interaction benchmark: N runs under pinned CPU/network, reported as
-// median + p95. Valid runs need the app's ZIP colour and store-ready marks.
-//
-// THE METRIC SET IS FIXED AND VERSIONED. Metrics used to be added here whenever
-// one became interesting, and the result files simply gained keys — which is why
-// phase 0 and phase 3 share only a handful of comparable fields and why every
-// before/after claim in this repo has to name its baseline in a footnote. Now:
-//
-//   - every key in METRIC_KEYS and every id in SCENARIO_IDS is emitted on every
-//     run, as `null` where the build or browser cannot supply it. A null and a
-//     zero are different claims;
-//   - removing or redefining a metric bumps SCHEMA_VERSION. Added timings are
-//     compared when both results have them;
-//   - `compare.mjs` refuses to compare across a bump rather than lining up two
-//     partially-overlapping sets and calling the difference a regression.
-//
-// Usage:
-//   node bench/run.mjs --url http://localhost:4173/Domapus/ --label era3-head
-//   node bench/run.mjs --url https://jasperwchen.github.io/Domapus/ --label prod --runs 15
-//
-// Options:
-//   --url <url>      required
-//   --label <name>   output file name stem (default: derived from url)
-//   --runs <n>       measured runs, excluding one discarded warm-up (default 10)
-//   --net <profile>  slow4g | cable | none        (default slow4g)
-//   --cpu <rate>     CPU throttle multiplier      (default 4)
-//   --viewport <wxh> (default 1440x900)
-//   --no-pin         skip view pinning (for builds predating URL state)
-//   --channel <name> browser build, e.g. chrome (default: Playwright's headless shell,
-//                    which rasterises WebGL in software via SwiftShader)
-//   --headed         show the window
-//   --out <dir>      (default bench/results)
+// Cold loads and interactions under pinned CPU/network. See bench/README.md for usage.
 import { chromium } from "playwright";
 import { mkdir, writeFile } from "node:fs/promises";
 import { execSync } from "node:child_process";
@@ -39,48 +8,34 @@ import { runScenarios, SCENARIO_IDS, SCHEMA_VERSION } from "./scenarios.mjs";
 
 const MAP_TIMINGS = ["firstZipColour", "allZipColour", "hoverReady"];
 
-// Every scalar the report carries, always present. Grouped by what they answer.
+// Stable metric keys; unavailable measurements stay null. Bump SCHEMA_VERSION on redefinition.
 const METRIC_KEYS = [
-  // Does it load, and how fast does something appear
   "ttfb", "fcp", "lcp", "cls", "domContentLoaded", "loadEvent", "wallMs",
   ...MAP_TIMINGS,
-  // Is the main thread blocked while it does
   "tbt", "maxLongTask", "longTaskCount", "loafCount", "loafBlockingMs",
-  // How much came down, and how much of it had to
   "transferTotal", "gatingBytes", "gatingBytesLegacy", "requestCount",
-  // Does it stay responsive, and does it leak
   "worstInteractionMs", "heapBytes", "heapBytesAfterInteraction",
-  // Invariants that must not drift. sourceReloads MUST be 0: any other value
-  // means something wrote a data-driven paint value and paid a full source
-  // reload, which is the 3375 ms regression choropleth-painter.ts exists to stop.
-  // `featureStateWrites` only means something next to `featureStateSkipped`: 0 writes
-  // beside a large skip count means the painter ran and found every ZIP already
-  // correct, while 0 beside 0 means it never ran. The write count alone printed
-  // those two cases identically.
+  // Writes and skips together distinguish a completed paint from a painter that never ran.
   "sourceReloads", "featureStateWrites", "featureStateSkipped",
 ];
 
-// PMTiles fetches by range request, so tile volume depends on the viewport.
-// Unpinned, tile traffic swamps every other signal and runs are not comparable.
+// Pin viewport because PMTiles range volume depends on it.
 const PINNED_VIEW = "lat=39.5&lng=-98.35&zoom=4&metric=zhvi";
 
-// The artifacts that gate first colour. This counts whole files by name, so it
-// measures the data the paint path needs even if other downloads finish first.
-//
-// THE SET CHANGES WHEN THE ARCHITECTURE DOES, and that is the metric working
-// rather than the metric cheating. Before Phase 4 the whole 2.5 MB snapshot had to
-// land before anything could be coloured, so it was the gate. After Phase 4 the
-// paint table and the manifest are the gate: the snapshot is still fetched, but
-// nothing waits for it to paint — it backs hover, search and export. Leaving it in
-// this pattern would report 2.5 MB and claim the phase changed nothing, which is
-// false. Counting it was correct then and is wrong now.
-//
-// If a future change makes the snapshot gate paint again, put it back.
+// Count only files that gate first colour; the snapshot now loads independently.
 const GATES_FIRST_COLOR = /\/paint\/[^/]+\.u8(\?|$)|\/manifest\.json(\?|$)/;
 
-// The pre-Phase-4 definition, kept so an old build can still be measured the way
-// its baseline was measured.
+// Keep the old snapshot gate for comparison with historical baselines.
 const GATES_FIRST_COLOR_LEGACY = /zip-data\.json/;
+
+const RESOURCE_KINDS = [
+  [/\.pmtiles/, "pmtiles"],
+  [/geojson|topojson/, "data-geojson"],
+  [/zip-data|last_updated/, "data-json"],
+  [/basemaps\.cartocdn|\/tiles?\//, "basemap"],
+  [/\.js$/, "js"],
+  [/\.css$/, "css"],
+];
 
 const NET = {
   slow4g: { downloadThroughput: (1.6 * 1024 * 1024) / 8, uploadThroughput: (750 * 1024) / 8, latency: 150 },
@@ -114,13 +69,11 @@ const skipScenarios = flag("no-interaction");
 const channel = arg("channel");
 const headed = flag("headed");
 
-/** The commit under test, so a result can be traced back to a build. */
 function gitSha() {
   try { return execSync("git rev-parse --short HEAD", { encoding: "utf8" }).trim(); }
   catch { return null; }
 }
 
-/** The WebGL renderer string, to prove whether frames were drawn on a GPU. */
 async function webglRenderer(b) {
   const page = await b.newPage();
   const r = await page.evaluate(() => {
@@ -132,7 +85,6 @@ async function webglRenderer(b) {
   return r;
 }
 
-/** Median and p95 of a numeric array. */
 function stats(values) {
   const v = values.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
   if (!v.length) return null;
@@ -140,9 +92,7 @@ function stats(values) {
   return { median: at(0.5), p95: at(0.95), min: v[0], max: v[v.length - 1], n: v.length };
 }
 
-/**
- * One cold load. Fresh context each time so nothing is cached between runs.
- */
+// Fresh context for every cold load.
 async function measureOnce(browser) {
   const context = await browser.newContext({
     viewport: { width: vw, height: vh },
@@ -153,30 +103,24 @@ async function measureOnce(browser) {
   const page = await context.newPage();
   await page.addInitScript(COLLECTOR);
 
-  // Collected here, not from resource timing: zip-data.json is fetched inside the
-  // Web Worker, and main-thread resource timing excludes worker requests.
+  // Main-thread resource timing misses worker fetches; count Playwright responses.
   const responses = [];
   page.on("response", (r) => responses.push(r));
 
   const cdp = await context.newCDPSession(page);
   await cdp.send("Network.enable");
   await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
-  if (NET[netName]) {
-    await cdp.send("Network.emulateNetworkConditions", { offline: false, ...NET[netName] });
-  }
+  if (NET[netName]) await cdp.send("Network.emulateNetworkConditions", { offline: false, ...NET[netName] });
   if (cpuRate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpuRate });
 
   const t0 = Date.now();
   await page.goto(target, { waitUntil: "load", timeout: 180_000 });
 
-  try {
-    await page.waitForFunction(() =>
-      performance.getEntriesByName("map:allZipColour", "mark").length > 0 &&
-      performance.getEntriesByName("data:storeReady", "mark").length > 0,
-    undefined, { timeout: 180_000 });
-  } catch {
-    /* Missing marks are recorded below. */
-  }
+  // Missing marks are recorded below.
+  await page.waitForFunction(() =>
+    performance.getEntriesByName("map:allZipColour", "mark").length > 0 &&
+    performance.getEntriesByName("data:storeReady", "mark").length > 0,
+  undefined, { timeout: 180_000 }).catch(() => {});
 
   // Let background requests settle so the transfer totals include them.
   {
@@ -235,49 +179,21 @@ async function measureOnce(browser) {
     try { bytes = (await r.request().sizes()).responseBodySize || 0; } catch { /* aborted */ }
     transferTotal += bytes;
     const u = r.url();
-    // Bytes that must arrive before any ZIP can be coloured. Today that is the
-    // whole of zip-data.json, because classes are computed in-process from the
-    // loaded records; after the paint table lands it is that file alone. The
-    // pattern matches both on purpose — the number is only useful if it stays
-    // comparable across that change.
     if (GATES_FIRST_COLOR.test(u)) gatingBytes += bytes;
     if (GATES_FIRST_COLOR_LEGACY.test(u)) gatingBytesLegacy += bytes;
-    const kind = /\.pmtiles/.test(u) ? "pmtiles"
-      : /geojson|topojson/.test(u) ? "data-geojson"
-      : /zip-data|last_updated/.test(u) ? "data-json"
-      : /basemaps\.cartocdn|\/tiles?\//.test(u) ? "basemap"
-      : /\.js$/.test(u) ? "js"
-      : /\.css$/.test(u) ? "css"
-      : "other";
+    const kind = RESOURCE_KINDS.find(([pattern]) => pattern.test(u))?.[1] ?? "other";
     byKind[kind] = (byKind[kind] || 0) + bytes;
   }
   const requestCount = responses.length;
 
-  let heapBytes = null;
-  try {
-    heapBytes = (await cdp.send("Runtime.getHeapUsage")).usedSize;
-  } catch {
-    /* not always available */
-  }
-
-  // --- The interaction suite ------------------------------------------------
+  const heap = () => cdp.send("Runtime.getHeapUsage").then((r) => r.usedSize).catch(() => null);
+  const heapBytes = await heap();
   const notes = [];
   const scenarios = skipScenarios
     ? Object.fromEntries(SCENARIO_IDS.map((id) => [id, null]))
     : await runScenarios(page, { onNote: (m) => notes.push(m) });
 
-  // REDEFINED AT SCHEMA 2, AND NOT COMPARABLE TO THE SCHEMA-1 BASELINES.
-  //
-  // Through phase 7 this was wall clock around a Playwright click: it included the
-  // driver round trip and the Radix dropdown opening and closing, so phase 7 quotes
-  // 564 ms. This reads the app's own `map:metricSwitch` measure instead — the two
-  // requestAnimationFrames around the repaint — and reports the median across the
-  // full metric cycle, which is why it lands two orders of magnitude lower. It is a
-  // better number and a different one; quoting it against 564 ms would be a fiction.
-  //
-  // The rename is deliberately NOT done: `compare.mjs` refuses to put a schema-1
-  // and a schema-2 file in the same table, so the guard is the version, not the key
-  // name, and renaming would only hide that the definition moved.
+  // Schema 2 reads the app repaint measure; schema 1 measured Playwright wall time.
   const metricSwitchMs = await page.evaluate(() => {
     const es = performance.getEntriesByName("map:metricSwitch");
     if (!es.length) return null;
@@ -285,27 +201,19 @@ async function measureOnce(browser) {
     return d[Math.floor(d.length / 2)];
   });
 
-  // Read after the suite, so this is the interaction path's residue rather than
-  // the load path's. Compared against `heapBytes` it is the only leak signal the
-  // harness has.
-  let heapBytesAfterInteraction = null;
-  try {
-    await page.waitForTimeout(3000);
-    heapBytesAfterInteraction = (await cdp.send("Runtime.getHeapUsage")).usedSize;
-  } catch { /* not always available */ }
+  // Compare heap before and after interactions for leaks.
+  const heapBytesAfterInteraction = await page.waitForTimeout(3000).then(heap).catch(() => null);
 
   // Invariants the app instruments for itself. Absent on an uninstrumented build,
   // which is a null and not a pass.
   const invariants = await page.evaluate(() => {
     const perf = window.__domapusPerf;
     if (!perf) return { sourceReloads: null, featureStateWrites: null, featureStateSkipped: null };
-    let writes = null;
-    let skipped = null;
+    let writes = null, skipped = null;
     try {
-      const es = performance.getEntriesByName("map:applyChoropleth");
-      const last = es[es.length - 1];
-      writes = last?.detail?.writes ?? null;
-      skipped = last?.detail?.skipped ?? null;
+      const detail = performance.getEntriesByName("map:applyChoropleth").at(-1)?.detail;
+      writes = detail?.writes ?? null;
+      skipped = detail?.skipped ?? null;
     } catch { /* detail not exposed on this build */ }
     return {
       sourceReloads: perf.counterValue?.("map:sourceReload") ?? null,
@@ -354,37 +262,26 @@ for (let i = 0; i <= runs; i++) {
 }
 await browser.close();
 
-// The fixed key set, plus the one legacy name every checked-in baseline quotes.
-const summary = {};
-for (const k of [...METRIC_KEYS, "metricSwitchMs"]) {
-  summary[k] = stats(samples.map((s) => s[k]));
-}
+const summarize = (keys, get, rows = samples) => Object.fromEntries(keys.map((key) =>
+  [key, stats(rows.map((row) => get(row, key)))]));
+const summary = summarize([...METRIC_KEYS, "metricSwitchMs"], (s, k) => s[k]);
 
-// Scenarios: every id present, every field summarised, null where unmeasured.
-summary.scenarios = {};
-for (const id of SCENARIO_IDS) {
+summary.scenarios = Object.fromEntries(SCENARIO_IDS.map((id) => {
   const rows = samples.map((s) => s.scenarios?.[id]).filter(Boolean);
-  const field = (f) => stats(rows.map((r) => r[f]));
-  summary.scenarios[id] = rows.length === 0 ? null : {
-    durationMs: field("durationMs"),
-    dropped: field("dropped"),
-    longestFrameMs: field("longestFrameMs"),
-    p95FrameMs: field("p95FrameMs"),
-    loafBlockingMs: field("loafBlockingMs"),
-  };
-}
-
-const kinds = new Set(samples.flatMap((s) => Object.keys(s.byKind)));
-summary.byKind = {};
-for (const k of kinds) summary.byKind[k] = stats(samples.map((s) => s.byKind[k] || 0));
-
-const markNames = new Set(samples.flatMap((s) => Object.keys(s.marks)));
-summary.marks = {};
-for (const m of markNames) summary.marks[m] = stats(samples.map((s) => s.marks[m]).filter(Boolean));
+  const fields = ["durationMs", "dropped", "longestFrameMs", "p95FrameMs", "loafBlockingMs"];
+  return [id, rows.length ? summarize(fields, (r, f) => r[f], rows) : null];
+}));
+const keysOf = (field) => [...new Set(samples.flatMap((s) => Object.keys(s[field])))];
+summary.byKind = summarize(keysOf("byKind"), (s, k) => s.byKind[k] || 0);
+const markNames = keysOf("marks");
+summary.marks = summarize(markNames, (s, m) => s.marks[m] || null);
 
 const paintedAll = samples.every((s) => s.painted);
 const hoverReadyAll = samples.every((s) => s.hoverReady !== null);
 const valid = paintedAll && hoverReadyAll;
+let invalidReason = null;
+if (!paintedAll) invalidReason = "map:allZipColour was missing in at least one run";
+else if (!hoverReadyAll) invalidReason = "data:storeReady was missing in at least one run";
 
 const result = {
   schemaVersion: SCHEMA_VERSION,
@@ -392,9 +289,7 @@ const result = {
   url: target,
   gitSha: gitSha(),
   valid,
-  invalidReason: valid ? null
-    : !paintedAll ? "map:allZipColour was missing in at least one run"
-    : "data:storeReady was missing in at least one run",
+  invalidReason,
   conditions: {
     net: netName, cpu: cpuRate, viewport: `${vw}x${vh}`, runs, pinned: pin,
     // Only when set, so default runs still compare against older results.
@@ -404,7 +299,8 @@ const result = {
     !paintedAll && "map did not report full ZIP colour in at least one run",
     !hoverReadyAll && "hover did not become ready in at least one run",
     samples.some((s) => !s.pinnedViewApplied) && "view pinning did not apply — tile transfer may vary",
-    !markNames.size && "no performance.measure marks — build is uninstrumented (expected for historical builds)",
+    !markNames.length &&
+      "no performance.measure marks — build is uninstrumented (expected for historical builds)",
     skipScenarios && "--no-interaction: every scenario is null in this result",
     summary.sourceReloads?.max > 0 &&
       `map:sourceReload is ${summary.sourceReloads.max}, must be 0 — a data-driven paint ` +
@@ -421,18 +317,17 @@ await mkdir(outDir, { recursive: true });
 const out = join(outDir, `${label}.json`);
 await writeFile(out, JSON.stringify(result, null, 2));
 
-console.log(`\n  LCP            ${Math.round(summary.lcp.median)} ms   (p95 ${Math.round(summary.lcp.p95)})`);
-for (const k of MAP_TIMINGS) {
-  const timing = summary[k];
-  console.log(`  ${k.padEnd(15)}${formatMs(timing?.median)}   (p95 ${formatMs(timing?.p95)})`);
+console.log();
+for (const [label, key] of [["LCP", "lcp"], ...MAP_TIMINGS.map((k) => [k, k]), ["TBT", "tbt"]]) {
+  const timing = summary[key];
+  const fmt = MAP_TIMINGS.includes(key) ? formatMs : (v) => `${Math.round(v)} ms`;
+  const p95 = MAP_TIMINGS.includes(key) ? formatMs(timing?.p95) : Math.round(timing.p95);
+  console.log(`  ${label.padEnd(15)}${fmt(timing?.median)}   (p95 ${p95})`);
 }
-console.log(`  TBT            ${Math.round(summary.tbt.median)} ms   (p95 ${Math.round(summary.tbt.p95)})`);
 console.log(`  max long task  ${Math.round(summary.maxLongTask.median)} ms`);
 console.log(`  transfer       ${(summary.transferTotal.median / 1048576).toFixed(2)} MB`);
 console.log(`  gating bytes   ${summary.gatingBytes.median.toLocaleString("en-US")} B` +
             `${summary.gatingBytes.median === 0 ? "   ! nothing matched GATES_FIRST_COLOR" : ""}`);
-// What the same page would have reported under the pre-Phase-4 definition, so the
-// two eras are legible side by side rather than only through their baselines.
 console.log(`  (snapshot)     ${summary.gatingBytesLegacy.median.toLocaleString("en-US")} B` +
             ` — fetched, but no longer gates paint`);
 if (summary.heapBytes) {

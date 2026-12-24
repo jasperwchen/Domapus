@@ -6,10 +6,7 @@ permissions:
 
 on:
   schedule:
-    # Daily from the 18th to the 28th. S0 exits in ~0.2 s when nothing moved, so the
-    # extra nights are free, and a fix pushed after a failed run on the 18th is
-    # picked up the next night without anyone remembering to dispatch. The 2026-09
-    # and 2026-10 runs both failed on the 18th and waited a week for a manual one.
+    # Retry daily through the 28th; unchanged upstream probes exit in ~0.2 s.
     - cron: '0 0 18-28 * *'
   workflow_dispatch:
     inputs:
@@ -21,14 +18,12 @@ on:
         description: Reason for the override. Saved in the manifest.
         type: string
         required: false
-      # Also lets the workflow_call wiring to Deploy be tested without waiting
-      # for upstream data to change.
+      # Exercise Deploy wiring even when upstream data is unchanged.
       force_deploy:
         description: Redeploy the site even if the data did not change.
         type: boolean
         default: false
-      # S0 exits without downloading when upstream has not moved, so a pipeline
-      # code fix would otherwise wait for the next Redfin release.
+      # Allow pipeline fixes to rebuild unchanged upstream data.
       force_rebuild:
         description: Rebuild even if Redfin and Zillow have nothing new. Use after changing pipeline code.
         type: boolean
@@ -89,15 +84,7 @@ jobs:
     - name: Run Data Update Pipeline
       id: pipeline
       if: steps.upstream.outputs.unchanged != 'true'
-      # Writes build/ only. Nothing in pipeline/ touches public/data/ — the old
-      # script opened public/data/zip-data.json at the end of main(), so any run
-      # that passed its weak validators overwrote the last known-good published
-      # data. That is how the property-type bug shipped for months.
-      #
-      # The diff gate runs inside this step, BEFORE any artifact is written, so a
-      # refused build leaves nothing a later step could mistake for a good one.
-      # Inputs go through env, never `${{ }}` inside the script: a reason
-      # containing `$(...)` would otherwise execute.
+      # Publish only after both gates pass; pass inputs through env to prevent shell injection.
       env:
         OVERRIDE_GATE: ${{ inputs.override_diff_gate }}
         OVERRIDE_REASON: ${{ inputs.override_reason }}
@@ -117,11 +104,7 @@ jobs:
 
     - name: Report upstream staleness
       if: steps.pipeline.outputs.built == 'true'
-      # A WARNING, never a failure. A hard fail refuses to publish, so the
-      # manifest carrying the outage banner is never written and the banner can
-      # never render — the hard fail and the banner cancel each other out. Stale
-      # data is still the best data available; what made the frozen feed
-      # dangerous was that it was frozen AND silent.
+      # Warn on stale data so the published manifest can still carry the outage banner.
       run: |
         AGE=$(jq -r '.validation.period_age_days.redfin' build/manifest.json)
         echo "Redfin newest period is $AGE days old."
@@ -131,10 +114,7 @@ jobs:
 
     - name: Publish the verified build
       if: steps.pipeline.outputs.built == 'true'
-      # Copies into public/data/ only after both gates report ok, so a refused
-      # build leaves the last known-good published data untouched. The archive
-      # half of phase 2 is no longer blocked — releases exist now, and the next
-      # step uploads to them instead of committing.
+      # Publish verified artifacts only; immutable history archives are uploaded next.
       run: |
         jq -e '.status == "ok"' build/s4_gate_report.json > /dev/null
         jq -e '.status == "ok"' build/s3_assemble_report.json > /dev/null
@@ -152,11 +132,7 @@ jobs:
 
     - name: Verify the paint tables the manifest names actually exist
       if: steps.pipeline.outputs.built == 'true'
-      # `vite.config.ts` inlines `manifest.assets.paint` into index.html at BUILD
-      # time so the 24 KB paint fetch starts in the same tick as the manifest
-      # fetch. A manifest naming a file that was not published is therefore not a
-      # 404 on a background asset — it is a 404 on the critical path, and the map
-      # renders grey. Fail here, before the commit, rather than on the live site.
+      # Missing hashed paint files block first colour; verify them before committing.
       run: |
         set -euo pipefail
         jq -r '.assets.paint[] | "\(.sha256)  public/data/\(.file)"' \
@@ -238,8 +214,7 @@ jobs:
     if: needs.update-data.outputs.changed == 'true' || inputs.force_deploy
     uses: ./.github/workflows/deploy.yml
     with:
-      # Empty when nothing was committed (a forced redeploy of unchanged data).
-      # deploy.yml falls back to `github.sha` for exactly that case.
+      # An unchanged-data redeploy omits the SHA; Deploy falls back to github.sha.
       ref: ${{ needs.update-data.outputs.sha }}
     permissions:
       contents: write
@@ -252,10 +227,7 @@ jobs:
       issues: write
     steps:
       - name: Comment on the standing failure issue, or open one
-        # The old version opened a NEW issue on every failed run, so a persistent
-        # upstream problem produced one issue per cron tick and the signal was
-        # buried in its own duplicates. One issue per failure mode, reopened and
-        # commented instead.
+        # Reopen and comment on one issue per failure mode to avoid duplicate cron issues.
         uses: actions/github-script@v9
         with:
           script: |

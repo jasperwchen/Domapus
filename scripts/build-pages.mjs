@@ -1,28 +1,12 @@
-// Static landing pages, one per metro and per state, plus sitemap.xml. Runs from the Vite
-// build (writeBundle), so it sees the same base path as the app, PR previews included, and
-// regenerates whenever Deploy rebuilds after a data release.
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
+import { STATE_NAMES } from "../src/lib/states.ts";
 
 export const SITE_ORIGIN = "https://jasperwchen.github.io";
 // A metro page needs this many ZIPs with data. Fewer reads as filler to a search engine.
 export const MIN_METRO_ZIPS = 10;
 // Ranked lists need enough reliably sampled ZIPs for five up and five down without overlap.
 const MIN_RANKED = 10;
-
-const STATE_NAMES = {
-  AK: "Alaska", AL: "Alabama", AR: "Arkansas", AZ: "Arizona", CA: "California", CO: "Colorado",
-  CT: "Connecticut", DC: "District of Columbia", DE: "Delaware", FL: "Florida", GA: "Georgia",
-  HI: "Hawaii", IA: "Iowa", ID: "Idaho", IL: "Illinois", IN: "Indiana", KS: "Kansas",
-  KY: "Kentucky", LA: "Louisiana", MA: "Massachusetts", MD: "Maryland", ME: "Maine",
-  MI: "Michigan", MN: "Minnesota", MO: "Missouri", MS: "Mississippi", MT: "Montana",
-  NC: "North Carolina", ND: "North Dakota", NE: "Nebraska", NH: "New Hampshire",
-  NJ: "New Jersey", NM: "New Mexico", NV: "Nevada", NY: "New York", OH: "Ohio", OK: "Oklahoma",
-  OR: "Oregon", PA: "Pennsylvania", PR: "Puerto Rico", RI: "Rhode Island",
-  SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah",
-  VA: "Virginia", VI: "U.S. Virgin Islands", VT: "Vermont", WA: "Washington",
-  WI: "Wisconsin", WV: "West Virginia", WY: "Wyoming",
-};
 
 export function slugify(name) {
   return name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
@@ -49,25 +33,23 @@ const pct = (v) => {
 
 /** The snapshot's columns decoded into one plain object per ZIP. Wire format: src/lib/snapshot.ts. */
 export function decodeSnapshot(snap) {
-  const col = (name) => {
+  const names = [
+    "st", "ci", "me", "lat", "lng", "bw", "bs", "be", "bn",
+    "zhvi", "zhvi_yoy", "msp", "msp_yoy", "dom", "rel", "hs",
+  ];
+  const columns = names.map((name) => {
     const j = snap.f.indexOf(name);
     if (j < 0) throw new Error(`snapshot has no ${name} column`);
-    const scale = snap.scales[name] ?? 1;
-    const dict = snap.dicts[name];
-    return (i) => {
-      const raw = snap.d[j][i];
-      if (raw === snap.null_sentinel) return null;
-      return dict ? dict[raw] ?? null : raw / scale;
-    };
-  };
-  const get = Object.fromEntries(
-    ["st", "ci", "me", "lat", "lng", "bw", "bs", "be", "bn", "zhvi", "zhvi_yoy", "msp", "msp_yoy", "dom", "rel", "hs"]
-      .map((n) => [n, col(n)]),
-  );
+    return [name, snap.d[j], snap.scales[name] ?? 1, snap.dicts[name]];
+  });
   return snap.z.map((zip, i) => {
-    const r = { zip };
-    for (const [n, g] of Object.entries(get)) r[n] = g(i);
-    return r;
+    const row = { zip };
+    for (const [name, values, scale, dict] of columns) {
+      const raw = values[i];
+      if (raw === snap.null_sentinel) row[name] = null;
+      else row[name] = dict ? dict[raw] ?? null : raw / scale;
+    }
+    return row;
   });
 }
 
@@ -81,7 +63,10 @@ export function viewOf(rows, w = 800, h = 450) {
     const box = r.bw != null && r.bs != null && r.be != null && r.bn != null
       ? [r.lng + r.bw, r.lat + r.bs, r.lng + r.be, r.lat + r.bn]
       : [r.lng, r.lat, r.lng, r.lat];
-    W = Math.min(W, box[0]); S = Math.min(S, box[1]); E = Math.max(E, box[2]); N = Math.max(N, box[3]);
+    W = Math.min(W, box[0]);
+    S = Math.min(S, box[1]);
+    E = Math.max(E, box[2]);
+    N = Math.max(N, box[3]);
   }
   if (!Number.isFinite(W)) return null;
   const merc = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
@@ -92,10 +77,7 @@ export function viewOf(rows, w = 800, h = 450) {
   return { lat: +lat.toFixed(4), lng: +((W + E) / 2).toFixed(4), zoom: +zoom.toFixed(1) };
 }
 
-// Ranked by ZHVI change: sale-price change ranked the noise (92% of ZIPs within 2 standard
-// errors of zero, and Denver's top "riser" was a mix shift while its ZHVI fell). Still only
-// rankable ZIPs: thin-market ZHVI is wider too (p1-p99 of -12% to +16% against -6% to +10%),
-// and those ZIPs filled the extremes.
+// Sale-price changes rank noise; ZHVI still needs the rel >= 1 sample gate.
 function ranked(rows) {
   const ok = rows.filter((r) => r.rel >= 1 && r.zhvi_yoy != null);
   if (ok.length < MIN_RANKED) return null;
@@ -111,10 +93,7 @@ const mostCommon = (values) => {
 
 /** The metros that get a page. The app's panel links from this same list (vite.config.ts). */
 function selectMetros(rows) {
-  const metroRows = new Map();
-  for (const r of rows) {
-    if (r.me) (metroRows.get(r.me) ?? metroRows.set(r.me, []).get(r.me)).push(r);
-  }
+  const metroRows = Map.groupBy(rows.filter((r) => r.me), (r) => r.me);
   const metros = [...metroRows]
     .filter(([, zs]) => zs.length >= MIN_METRO_ZIPS)
     .map(([name, zs]) => ({
@@ -148,10 +127,7 @@ export function buildPages(snapshot, manifest, base) {
   };
 
   const metros = selectMetros(rows);
-  const stateRows = new Map();
-  for (const r of rows) {
-    if (r.st) (stateRows.get(r.st) ?? stateRows.set(r.st, []).get(r.st)).push(r);
-  }
+  const stateRows = Map.groupBy(rows.filter((r) => r.st), (r) => r.st);
 
   const states = [...stateRows]
     .filter(([code]) => STATE_NAMES[code])
@@ -162,14 +138,11 @@ export function buildPages(snapshot, manifest, base) {
     .sort((a, b) => a.name.localeCompare(b.name));
   const stateByCode = new Map(states.map((s) => [s.code, s]));
 
-  const pages = [];
-  for (const m of metros) {
-    pages.push({ path: `metro/${m.slug}/`, title: m.name, html: metroPage(m, stateByCode, ctx) });
-  }
-  for (const s of states) {
-    pages.push({ path: `state/${s.code.toLowerCase()}/`, title: s.name, html: statePage(s, ctx) });
-  }
-  pages.push({ path: "places/", title: "All places", html: hubPage(states, ctx) });
+  const pages = [
+    ...metros.map((m) => ({ path: metroPath(m), title: m.name, html: metroPage(m, stateByCode, ctx) })),
+    ...states.map((s) => ({ path: statePath(s), title: s.name, html: statePage(s, ctx) })),
+    { path: "places/", title: "All places", html: hubPage(states, ctx) },
+  ];
   return { pages, metros, states, released: ctx.released };
 }
 
@@ -239,40 +212,43 @@ function zipTable(rows, ctx) {
 </section>`;
 }
 
-function metroPage(m, stateByCode, ctx) {
-  const map = mapLinks(m.rows, ctx);
-  const home = stateByCode.get(m.state);
-  const siblings = home ? home.metros.filter((x) => x !== m) : [];
-  const stateLinks = m.states.filter((c) => stateByCode.has(c))
-    .map((c) => `<a href="${ctx.base}state/${c.toLowerCase()}/">${esc(stateByCode.get(c).name)}</a>`).join(", ");
-  const title = `${m.name} housing market by ZIP code, ${ctx.zhviMonth}`;
-  const body = `<p class="lede">${esc(summary(m.name, m.rows, ctx))}</p>
+const metroPath = (m) => `metro/${m.slug}/`;
+const statePath = (s) => `state/${s.code.toLowerCase()}/`;
+
+function areaPage(area, ctx, crumbs, extra) {
+  const map = mapLinks(area.rows, ctx);
+  const description = summary(area.name, area.rows, ctx);
+  const title = `${area.name} housing market by ZIP code, ${ctx.zhviMonth}`;
+  const body = `<p class="lede">${esc(description)}</p>
 <div class="map">${map.iframe}</div>
 <p><a class="cta" href="${esc(map.link)}" target="_blank" rel="noopener">Open the full map</a></p>
-${rankedLists(m.rows, ctx)}
-${zipTable(m.rows, ctx)}
+${rankedLists(area.rows, ctx)}
+${extra}`;
+  return page({ ctx, path: crumbs.at(-1)[1], title, place: area.name, description, body, crumbs });
+}
+
+function metroPage(m, stateByCode, ctx) {
+  const home = stateByCode.get(m.state);
+  const siblings = home?.metros.filter((x) => x !== m) ?? [];
+  const stateLinks = m.states.filter((c) => stateByCode.has(c)).map((c) => {
+    const state = stateByCode.get(c);
+    return `<a href="${ctx.base}${statePath(state)}">${esc(state.name)}</a>`;
+  }).join(", ");
+  const extra = `${zipTable(m.rows, ctx)}
 <section><h2>Nearby</h2>
 ${stateLinks ? `<p>State: ${stateLinks}</p>` : ""}
-${siblings.length ? `<p>Other metros in ${esc(home.name)}: ${siblings.map((x) => `<a href="${ctx.base}metro/${x.slug}/">${esc(x.name)}</a>`).join(", ")}</p>` : ""}
+${siblings.length ? `<p>Other metros in ${esc(home.name)}: ${siblings.map((x) => `<a href="${ctx.base}${metroPath(x)}">${esc(x.name)}</a>`).join(", ")}</p>` : ""}
 </section>`;
-  const crumbs = [...HUB, ...(home ? [[home.name, `state/${home.code.toLowerCase()}/`]] : []), [m.name, `metro/${m.slug}/`]];
-  return page({ ctx, path: `metro/${m.slug}/`, title, place: m.name, description: summary(m.name, m.rows, ctx), body, crumbs });
+  const crumbs = [...HUB, ...(home ? [[home.name, statePath(home)]] : []), [m.name, metroPath(m)]];
+  return areaPage(m, ctx, crumbs, extra);
 }
 
 function statePage(s, ctx) {
-  const map = mapLinks(s.rows, ctx);
-  const title = `${s.name} housing market by ZIP code, ${ctx.zhviMonth}`;
   const metroList = s.metros.length
     ? `<section><h2>Metro areas</h2><ul class="metros">${s.metros.map((m) =>
-      `<li><a href="${ctx.base}metro/${m.slug}/">${esc(m.name)}</a> <span class="note">${m.rows.filter((r) => r.st === s.code).length} ZIP codes</span></li>`).join("")}</ul></section>`
+      `<li><a href="${ctx.base}${metroPath(m)}">${esc(m.name)}</a> <span class="note">${m.rows.filter((r) => r.st === s.code).length} ZIP codes</span></li>`).join("")}</ul></section>`
     : "";
-  const body = `<p class="lede">${esc(summary(s.name, s.rows, ctx))}</p>
-<div class="map">${map.iframe}</div>
-<p><a class="cta" href="${esc(map.link)}" target="_blank" rel="noopener">Open the full map</a></p>
-${rankedLists(s.rows, ctx)}
-${metroList}`;
-  const crumbs = [...HUB, [s.name, `state/${s.code.toLowerCase()}/`]];
-  return page({ ctx, path: `state/${s.code.toLowerCase()}/`, title, place: s.name, description: summary(s.name, s.rows, ctx), body, crumbs });
+  return areaPage(s, ctx, [...HUB, [s.name, statePath(s)]], metroList);
 }
 
 const HUB = [["Domapus", ""], ["All places", "places/"]];
@@ -285,14 +261,13 @@ function hubPage(states, ctx) {
   // Each link carries its size and kind, so the search reads its list from the page.
   const body = `<p class="lede">${esc(description)} A metro area is listed when at least ${MIN_METRO_ZIPS} of its ZIP codes have data.</p>
 ${SEARCH}
-${states.map((s) => `<section><h2><a href="${ctx.base}state/${s.code.toLowerCase()}/" data-s="${sold(s.rows)}" data-k="State">${esc(s.name)}</a></h2>${s.metros.length
-    ? `<ul class="metros">${s.metros.map((m) => `<li><a href="${ctx.base}metro/${m.slug}/" data-s="${sold(m.rows)}" data-k="Metro">${esc(m.name)}</a></li>`).join("")}</ul>`
+${states.map((s) => `<section><h2><a href="${ctx.base}${statePath(s)}" data-s="${sold(s.rows)}" data-k="State">${esc(s.name)}</a></h2>${s.metros.length
+    ? `<ul class="metros">${s.metros.map((m) => `<li><a href="${ctx.base}${metroPath(m)}" data-s="${sold(m.rows)}" data-k="Metro">${esc(m.name)}</a></li>`).join("")}</ul>`
     : ""}</section>`).join("\n")}`;
   return page({ ctx, path: "places/", title, place: "United States", description, body, crumbs: HUB });
 }
 
-// Bigger markets first, by homes sold, as the export's metro search ranks them: ZIP count
-// put Pittsburgh above Chicago because Pennsylvania cuts its metros into small ZIPs.
+// Rank by homes sold; ZIP counts overrepresent markets with small ZIPs.
 const sold = (rows) => Math.round(rows.reduce((t, r) => t + (r.hs ?? 0), 0));
 
 // A metro is listed under every state it touches, so the script keeps one entry per page.
@@ -365,17 +340,19 @@ const ICONS = {
   github: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/></svg>',
 };
 
-/** The app's top bar (TopBarShell in src/components/dashboard/TopBar.tsx) as static markup.
- *  Change the two together, so every page keeps the same way back to the map.
- *  Never change the subtitle ("Housing Market Analysis"), on any page. */
+// Mirror TopBarShell, including the fixed subtitle, "Housing Market Analysis".
 function topBar(base, hub) {
+  const links = [
+    ["", "Map", ICONS.map],
+    ["methodology/", "Methodology", ICONS.book],
+    ...(!hub ? [["places/", "Places", ICONS.list]] : []),
+  ];
   return `<header class="top">
 <a class="brand" href="${base}" title="Reset the map"><img src="${base}Logo.svg" alt="Domapus Logo" width="40" height="40"><span><b>Domapus</b><small>Housing Market Analysis</small></span></a>
 <nav class="links">
-<a class="btn" href="${base}" title="Map">${ICONS.map}<span>Map</span></a>
-<a class="btn" href="${base}methodology/" title="Methodology">${ICONS.book}<span>Methodology</span></a>
-${hub ? "" : `<a class="btn" href="${base}places/" title="Places">${ICONS.list}<span>Places</span></a>
-`}<a class="btn" href="https://github.com/jasperwchen/Domapus" title="GitHub" aria-label="GitHub (opens in a new tab)" target="_blank" rel="noopener noreferrer">${ICONS.github}<span>GitHub</span></a>
+${links.map(([path, label, svg]) =>
+    `<a class="btn" href="${base}${path}" title="${label}">${svg}<span>${label}</span></a>`).join("\n")}
+<a class="btn" href="https://github.com/jasperwchen/Domapus" title="GitHub" aria-label="GitHub (opens in a new tab)" target="_blank" rel="noopener noreferrer">${ICONS.github}<span>GitHub</span></a>
 </nav>
 </header>`;
 }
@@ -463,11 +440,7 @@ ${body}
 `;
 }
 
-/**
- * The app shell again at methodology/index.html. GitHub Pages had no file there and answered
- * 404, so crawlers dropped the page although the bounce showed it to people. The copy carries
- * the page's own title and canonical; index.html's boot script already skips the map there.
- */
+// Serve a real methodology file for crawlers; its boot script skips map fetches.
 export function methodologyShell(indexHtml, base) {
   const url = `${SITE_ORIGIN}${base}methodology/`;
   return indexHtml
@@ -484,15 +457,15 @@ export async function writePages(outDir, base, dataDir = "public/data") {
     readFile(path.join(dataDir, "manifest.json"), "utf8").then(JSON.parse),
   ]);
   const { pages, released } = buildPages(snapshot, manifest, base);
-  for (const p of pages) {
-    const dir = path.join(outDir, p.path);
+  const writePage = async (rel, html) => {
+    const dir = path.join(outDir, rel);
     await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, "index.html"), p.html);
-  }
+    await writeFile(path.join(dir, "index.html"), html);
+  };
+  for (const p of pages) await writePage(p.path, p.html);
   await writeFile(path.join(outDir, "sitemap.xml"), sitemap(pages, released, SITE_ORIGIN, base));
   const shell = await readFile(path.join(outDir, "index.html"), "utf8");
-  await mkdir(path.join(outDir, "methodology"), { recursive: true });
-  await writeFile(path.join(outDir, "methodology", "index.html"), methodologyShell(shell, base));
+  await writePage("methodology", methodologyShell(shell, base));
   return pages.length;
 }
 

@@ -1,14 +1,5 @@
 #!/usr/bin/env bash
-# The whole geometry workflow: simplify, tile, sidecar, verify.
-#
-# This script plus Dockerfile.tippecanoe is the reproducibility record the release
-# notes carry. Do not paraphrase the invocations below into the notes; paste them.
-#
-# tippecanoe does not build natively on Windows, so it runs in the committed container.
-# mapshaper runs on the host. Both are version-pinned.
-#
-#   bash scripts/geometry/build_geometry.sh
-#   SKIP_MASTER=1 bash scripts/geometry/build_geometry.sh   # reuse build/zcta-master.json
+# Reproducibility: preserve the exact invocations with Dockerfile.tippecanoe in release notes.
 set -euo pipefail
 
 SHP="temp-data/temp-geo/cb_2020_us_zcta520_500k/cb_2020_us_zcta520_500k.shp"
@@ -16,15 +7,10 @@ MS="npx --yes --package=mapshaper@0.7.58"
 IMAGE="domapus/tippecanoe:2.78.0"
 LOCK="geometry.lock.json"
 
-# Guam (144°E), the Northern Marianas and American Samoa (14°S) would force the tileset bounds
-# to span the globe. Puerto Rico and the USVI are inside this box and are kept — they have real
-# market data. This is the coded replacement for an undocumented hand-edit that used to be
-# baked into the binary with no record of what it removed.
+# Exclude Pacific territories that span the globe; keep PR and USVI inside the box.
 TERRITORY='this.bounds[0] >= -180 && this.bounds[2] <= -64 && this.bounds[1] >= 17 && this.bounds[3] <= 72'
 
-# Docker Desktop on Windows wants a drive-letter path; `pwd -W` is what Git Bash gives it.
-# MSYS_NO_PATHCONV stops Git Bash rewriting the *in-container* /work paths into Windows ones
-# — without it tippecanoe is handed "C:/Program Files/Git/work/..." and cannot open it.
+# Git Bash needs a Windows host path and must leave container /work paths untouched.
 HOSTDIR="$(pwd -W 2>/dev/null || pwd)"
 tippecanoe_run() { MSYS_NO_PATHCONV=1 docker run --rm -v "${HOSTDIR}:/work" "$IMAGE" "$@"; }
 
@@ -36,32 +22,20 @@ docker image inspect "$IMAGE" >/dev/null 2>&1 || {
 
 mkdir -p build
 
-# --- source, bounds, simplify -------------------------------------------------------------------------
-# Bounds are captured BEFORE any point conversion: after `-points inner` the geometry is a
-# point and `this.bounds` is degenerate, which would silently zero every bbox column.
-#
-# Visvalingam, not Douglas-Peucker: DP preserves spikes, Visvalingam removes least-area
-# vertices so a shape degrades evenly. A choropleth reader reads filled area as quantity, so
-# even degradation is the correct failure mode.
-#
-# 20 m against a 30.1 m pixel at z12/lat38 is 0.67 px — invisible, and it removes the 1-10 m
-# vertex spacing TIGER-derived boundaries carry. `keep-shapes` is mandatory or the
-# single-building Manhattan and DC ZCTAs collapse out of existence.
-#
-# Simplify ONCE here, not per-zoom in tippecanoe: mapshaper builds an arc topology, so a
-# border shared by two ZCTAs is a single arc that simplifies identically for both. Slivers
-# and gaps become impossible by construction rather than merely unlikely.
+# Capture bounds before converting to points. Simplify shared arcs once to avoid slivers.
+# Visvalingam preserves area evenly; 20 m is 0.67 px at z12/lat38. Keep tiny shapes.
+source_zctas() {
+  $MS mapshaper-xl 8gb "$SHP" -proj wgs84 -filter "ZCTA5CE20 != null" "$@"
+}
 if [ "${SKIP_MASTER:-0}" != "1" ]; then
   echo "== record the territory-filtered features before dropping them =="
-  $MS mapshaper-xl 8gb "$SHP" -proj wgs84 \
-    -filter "ZCTA5CE20 != null" \
+  source_zctas \
     -filter "$TERRITORY" invert \
     -filter-fields ZCTA5CE20 \
     -o build/zcta-territory-dropped.csv format=csv
 
   echo "== bounds, then simplify =="
-  $MS mapshaper-xl 8gb "$SHP" -proj wgs84 \
-    -filter "ZCTA5CE20 != null" \
+  source_zctas \
     -filter "$TERRITORY" \
     -each 'var b=this.bounds; bw=+b[0].toFixed(4); bs=+b[1].toFixed(4); be=+b[2].toFixed(4); bn=+b[3].toFixed(4)' \
     -simplify visvalingam interval=20 keep-shapes \
@@ -77,11 +51,17 @@ if [ "${SKIP_MASTER:-0}" != "1" ]; then
     const expectDropped = [...lock.territory_filter.dropped].sort();
     const source = kept + dropped.length;
     const drift = Math.abs(source - lock.source.feature_count) / lock.source.feature_count;
-    let bad = 0;
-    if (drift > 0.005) { console.error(`source count FAIL: source ${source} vs lock ${lock.source.feature_count} (${(drift*100).toFixed(2)}%)`); bad = 1; }
-    if (String(dropped) !== String(expectDropped)) { console.error(`dropped list FAIL: dropped [${dropped}] != lock [${expectDropped}]`); bad = 1; }
-    if (kept !== lock.tileset.feature_count) { console.error(`source count FAIL: kept ${kept} vs lock ${lock.tileset.feature_count}`); bad = 1; }
-    if (bad) process.exit(1);
+    const errors = [
+      [drift > 0.005,
+        `source count FAIL: source ${source} vs lock ${lock.source.feature_count} ` +
+        `(${(drift*100).toFixed(2)}%)`],
+      [String(dropped) !== String(expectDropped),
+        `dropped list FAIL: dropped [${dropped}] != lock [${expectDropped}]`],
+      [kept !== lock.tileset.feature_count,
+        `source count FAIL: kept ${kept} vs lock ${lock.tileset.feature_count}`],
+    ].filter(([failed]) => failed);
+    for (const [, message] of errors) console.error(message);
+    if (errors.length) process.exit(1);
     console.log(`source count ok: ${source} source, ${kept} kept. dropped list ok: ${dropped.length} territory features dropped.`);
   ' "$LOCK" build/zcta-territory-dropped.csv build/zcta-master.json
 else
@@ -92,18 +72,8 @@ echo "== drop everything but the id for tiling =="
 $MS mapshaper build/zcta-master.json -filter-fields ZCTA5CE20 \
   -o build/zcta-tiles.json format=geojson
 
-# --- tile --------------------------------------------------------------------------------
-# -Z2 because underzoom does not exist: MapLibre renders NOTHING below a vector source's
-#     minzoom, unlike the maxzoom side where overzoom is native. The export insets fit Alaska
-#     and Hawaii below z3 and rendered blank because of it.
-# -z10 because z11+z12 were 58.3 MB of the old 92 MB archive. z10 quantization is 7.5 m
-#     against a 30 m pixel at the app's maxZoom 12 — 0.25 px of display error.
-# --no-tiny-polygon-reduction (NOT the ...-at-maximum-zoom variant the old archive used,
-#     which left tiny polygons merged into representative squares at every zoom but the
-#     deepest — that is Bug 2, and the old tileset's own metadata records it happening).
-# NOT --drop-densest-as-needed: it drops the densest features first, i.e. urban.
-# NOT --coalesce-densest-as-needed: coalescing only merges features with identical
-#     attributes, and every ZCTA has a unique id, so it degenerates to dropping.
+# Underzoom renders blank in Alaska/Hawaii insets; z10 overzoom costs only 0.25 px at z12.
+# Preserve tiny and dense polygons: reduction, dropping and coalescing can erase unique IDs.
 echo "== tippecanoe =="
 rm -f build/us_zip_codes.pmtiles
 tippecanoe_run tippecanoe \
@@ -120,10 +90,7 @@ tippecanoe_run tippecanoe \
   --force \
   /work/build/zcta-tiles.json
 
-# The sidecar metadata file is documentation — nothing reads it at runtime — but it is the
-# record of what flags produced the archive, and the OLD one is how Bug 2 was finally pinned
-# down: it carried `dropped_by_rate` and `tiny_polygons` counts at every zoom. Regenerate it
-# here so it can never describe a different tileset than the one shipped.
+# Metadata records the exact tile flags and drop counts for this archive.
 echo "== tileset metadata sidecar =="
 node -e '
   const fs = require("fs"), zlib = require("zlib");
@@ -142,29 +109,19 @@ node -e '
   console.log("strategies:", JSON.stringify(meta.strategies ?? null), "(null = nothing was dropped)");
 '
 
-# --- geometry sidecar --------------------------------------------------------------------------------
-# `-points inner` is mapshaper's ST_PointOnSurface: guaranteed inside the polygon. The
-# lat/lng in zcta-meta.csv are centroids, which for a C-shaped or multipart ZCTA land in the
-# neighbouring ZIP or in open water.
+# Interior points avoid centroids outside C-shaped or multipart ZCTAs.
 echo "== geometry sidecar =="
 $MS mapshaper build/zcta-master.json -points inner \
   -each 'lon = +this.x.toFixed(6), lat = +this.y.toFixed(6)' \
   -filter-fields ZCTA5CE20,lon,lat,bw,bs,be,bn \
   -o public/data/zcta-geom.csv format=csv
 
-# --- verify --------------------------------------------------------------------------------
-# awk, not `wc -l`: mapshaper writes the CSV with no trailing newline, so wc undercounts by
-# one and the coverage check would compare against 33,779 while the archive correctly carries 33,780.
+# mapshaper omits the final newline, so wc -l minus the header gives 33,779 instead of 33,780.
 EXPECT=$(awk 'END{print NR-1}' public/data/zcta-geom.csv)
 echo "== coverage against ${EXPECT} source features =="
-# --sizes: below z7 tile quantisation drops ZCTAs smaller than a pixel (567 at z2, 207 at z3,
-# none at z7+, all under 0.12 px across). The gate allows an absence only under 0.5 px, so a
-# ZCTA big enough to see can never go missing.
-# --max-tile-bytes 1000000: the original 500 KB cap was written when the tileset still dropped features
-# to stay small. Carrying every ZCTA at low zoom is the point of this rebuild, and the
-# measured worst tile is 806,400 B raw at z2 (0.71 MB stored across all three z2 tiles). The
-# cap stays a tripwire against a genuinely pathological future vintage, with ~24% headroom
-# over what we actually produce.
+# Drops were under 0.12 px; only absences under 0.5 px pass.
+# The old 500 KB raw cap dates from dropping features to save space.
+# The 1 MB cap leaves headroom above the measured worst tile of 806,400 B at z2.
 node scripts/geometry/verify_coverage.mjs build/us_zip_codes.pmtiles \
   --expect "$EXPECT" --min 2 --max 10 --max-tile-bytes 1000000 \
   --sizes public/data/zcta-geom.csv \

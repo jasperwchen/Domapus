@@ -2,20 +2,24 @@ import { cp, copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promi
 import path from 'node:path';
 import { cutSnapshotPacks } from '../src/lib/snapshot-packs.ts';
 
-const excluded = new Set(['archive', 'zcta-meta.csv', 'zcta-geom.csv', 'orphans.json',
-  'us_zip_codes.pmtiles.metadata.json', 'temp-geo', 'history', 'releases']);
+// Pipeline inputs and local geometry sources never belong in dist.
+export const excludedInputs = ['archive', 'zcta-meta.csv', 'zcta-geom.csv', 'orphans.json',
+  'us_zip_codes.pmtiles.metadata.json', 'temp-geo'];
+
+async function copyEntries(source, destination, excluded) {
+  await mkdir(destination, { recursive: true });
+  for (const entry of await readdir(source)) {
+    if (!excluded.includes(entry)) {
+      await cp(path.join(source, entry), path.join(destination, entry), { recursive: true });
+    }
+  }
+}
 
 export async function stagePublic(outDir, externalData = false) {
-  await mkdir(outDir, { recursive: true });
-  for (const entry of await readdir('public')) {
-    if (entry !== 'data') await cp(`public/${entry}`, path.join(outDir, entry), { recursive: true });
-  }
+  await copyEntries('public', outDir, ['data']);
   if (externalData) return;
   const data = path.join(outDir, 'data');
-  await mkdir(data, { recursive: true });
-  for (const entry of await readdir('public/data')) {
-    if (!excluded.has(entry)) await cp(`public/data/${entry}`, path.join(data, entry), { recursive: true });
-  }
+  await copyEntries('public/data', data, [...excludedInputs, 'history', 'releases']);
   const mf = JSON.parse(await readFile('public/data/manifest.json', 'utf8'));
   const root = mf.release_id ? path.join(data, 'releases', mf.release_id) : data;
   if (mf.release_id) {

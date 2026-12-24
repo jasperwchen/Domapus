@@ -1,8 +1,4 @@
-// Refuses a staged lockfile that CI's `npm ci` would reject. npm 11.6 writes lockfiles
-// without Rolldown's optional @emnapi peers and installs from them happily; the npm that
-// setup-node shipped with Node 24 on CI (11.19) refuses them, so Deploy failed on
-// 2026-11-20 and again on 2026-11-21 for commits that installed fine locally. The check uses
-// the npm version pinned in package.json's packageManager, which every workflow installs.
+// Check with the pinned CI npm: older npm accepted lockfiles missing Rolldown optional peers.
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

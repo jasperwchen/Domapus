@@ -6,30 +6,26 @@ import { cutSnapshotPacks } from "./src/lib/snapshot-packs.ts";
 import { stagePublic } from "./scripts/stage-public.mjs";
 import { writePages, metroPageSlugs } from "./scripts/build-pages.mjs";
 
-// Inline hashed paint filenames so paint and manifest requests start together.
-function paintMap(): string {
+function readData(file: string) {
+  return JSON.parse(readFileSync(`public/data/${file}.json`, "utf8"));
+}
+
+function inline(name: string, load: () => object): string {
   try {
-    const mf = JSON.parse(readFileSync("public/data/manifest.json", "utf8"));
-    const entries = Object.entries(mf.assets?.paint ?? {}).map(
-      ([metric, asset]) => [metric, (asset as { file: string }).file],
-    );
-    if (!entries.length) throw new Error("manifest declares no paint assets");
-    return JSON.stringify(Object.fromEntries(entries));
+    return JSON.stringify(load());
   } catch (err) {
-    // Before the first data run, let the app resolve filenames from the manifest.
-    console.warn("[vite] no paint map inlined:", (err as Error).message);
+    console.warn(`[vite] no ${name} inlined:`, (err as Error).message);
     return "{}";
   }
 }
 
-// Metro name to landing-page slug, so the detail panel links only to pages the build writes.
-function metroPages(): string {
-  try {
-    return JSON.stringify(metroPageSlugs(JSON.parse(readFileSync("public/data/zip-data.json", "utf8"))));
-  } catch (err) {
-    console.warn("[vite] no metro page list inlined:", (err as Error).message);
-    return "{}";
-  }
+// The hashed filenames let index.html start manifest and paint requests together.
+function paintMap() {
+  const entries = Object.entries(readData("manifest").assets?.paint ?? {}).map(
+    ([metric, asset]) => [metric, (asset as { file: string }).file],
+  );
+  if (!entries.length) throw new Error("manifest declares no paint assets");
+  return Object.fromEntries(entries);
 }
 
 export default defineConfig(({ mode, command }) => {
@@ -37,25 +33,19 @@ export default defineConfig(({ mode, command }) => {
   // The CLI's --base (PR previews) overrides `base`; the landing pages must use the final one.
   let resolvedBase = base;
 
-  // Derived from `base` rather than set in a .env file so the path is not duplicated.
   process.env.VITE_DATA_BASE = process.env.VITE_DATA_BASE || `${base}data/`;
 
-  process.env.VITE_PAINT_MAP = paintMap();
-  process.env.VITE_METRO_PAGES = metroPages();
+  process.env.VITE_PAINT_MAP = inline("paint map", paintMap);
+  process.env.VITE_METRO_PAGES = inline("metro page list", () => metroPageSlugs(readData("zip-data")));
 
   return {
     base,
     publicDir: command === "build" ? false : "public",
-    server: {
-      host: "::",
-      port: 3677,
-    },
+    server: { host: "::", port: 3677 },
     build: {
       rollupOptions: {
         output: {
-          manualChunks: (id) => {
-            if (id.includes('maplibre-gl')) return 'maplibre';
-          },
+          manualChunks: (id) => id.includes("maplibre-gl") ? "maplibre" : undefined,
         },
       },
     },
@@ -75,8 +65,9 @@ export default defineConfig(({ mode, command }) => {
     }, {
       name: "stage-public",
       async writeBundle(options) {
-        await stagePublic(options.dir ?? "dist", /^https?:/.test(process.env.VITE_DATA_BASE ?? ""));
-        console.log(`[vite] wrote ${await writePages(options.dir ?? "dist", resolvedBase)} landing pages`);
+        const dir = options.dir ?? "dist";
+        await stagePublic(dir, /^https?:/.test(process.env.VITE_DATA_BASE ?? ""));
+        console.log(`[vite] wrote ${await writePages(dir, resolvedBase)} landing pages`);
       },
       configResolved(config) { resolvedBase = config.base; },
       configureServer(server) {
@@ -85,36 +76,33 @@ export default defineConfig(({ mode, command }) => {
           const match = req.url?.match(/^\/data\/releases\/([a-f0-9]{64})\/(.*)$/);
           if (!match) return next();
           const [, release, file] = match;
-          const mf = JSON.parse(readFileSync("public/data/manifest.json", "utf8"));
+          const mf = readData("manifest");
           if (release !== mf.release_id) return next();
-          if (file.startsWith("pack-")) {
-            try {
-              if (cached?.release !== release) {
-                const snapshot = JSON.parse(readFileSync("public/data/zip-data.json", "utf8"));
-                if (snapshot.release_id !== release) throw new Error("Snapshot and manifest must belong to one release");
-                const packs = new Map(Object.entries(cutSnapshotPacks(snapshot)).map(
-                  ([name, pack]) => [`pack-${name}.json`, JSON.stringify(pack)],
-                ));
-                cached = { release, packs };
-              }
-              const body = cached.packs.get(file);
-              if (body === undefined) return next();
-              res.setHeader("Content-Type", "application/json");
-              res.end(body);
-            } catch (error) {
-              next(error);
-            }
-            return;
+          if (!file.startsWith("pack-")) {
+            req.url = `/data/${file}`;
+            return next();
           }
-          req.url = `/data/${file}`;
-          next();
+          try {
+            if (cached?.release !== release) {
+              const snapshot = readData("zip-data");
+              if (snapshot.release_id !== release) {
+                throw new Error("Snapshot and manifest must belong to one release");
+              }
+              const packs = new Map(Object.entries(cutSnapshotPacks(snapshot)).map(
+                ([name, pack]) => [`pack-${name}.json`, JSON.stringify(pack)],
+              ));
+              cached = { release, packs };
+            }
+            const body = cached.packs.get(file);
+            if (body === undefined) return next();
+            res.setHeader("Content-Type", "application/json");
+            res.end(body);
+          } catch (error) {
+            next(error);
+          }
         });
       },
     }],
-    resolve: {
-      alias: {
-        "@": path.resolve(process.cwd(), "./src"),
-      },
-    },
+    resolve: { alias: { "@": path.resolve(process.cwd(), "./src") } },
   };
 });

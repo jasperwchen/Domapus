@@ -7,20 +7,17 @@ const S = -2147483648;
 
 // n ZIPs in metro "Denver, CO" plus one small metro and one ZIP with no metro.
 function fixture(n) {
-  const z = [], st = [], me = [], zhvi = [], yoy = [], msp = [], msp_yoy = [], rel = [];
-  for (let i = 0; i < n + 3; i++) {
-    z.push(String(80000 + i));
-    st.push(1);
-    me.push(i < n ? 0 : i < n + 2 ? 1 : S);
-    zhvi.push(500000 + i * 1000);
-    yoy.push(i % 2 ? 250 : -100);
-    msp.push(600000);
-    msp_yoy.push(i * 10);
-    rel.push(1);
-  }
-  const cols = { st, ci: z.map(() => 0), me, lat: z.map(() => 3970000), lng: z.map(() => -10500000),
-    bw: z.map(() => -100), bs: z.map(() => -100), be: z.map(() => 100), bn: z.map(() => 100),
-    zhvi, zhvi_yoy: yoy, msp, msp_yoy, dom: z.map(() => 30), rel, hs: z.map(() => 5) };
+  const z = Array.from({ length: n + 3 }, (_, i) => String(80000 + i));
+  const constant = (value) => z.map(() => value);
+  const cols = {
+    st: constant(1), ci: constant(0),
+    me: [...Array(n).fill(0), 1, 1, S],
+    lat: constant(3970000), lng: constant(-10500000),
+    bw: constant(-100), bs: constant(-100), be: constant(100), bn: constant(100),
+    zhvi: z.map((_, i) => 500000 + i * 1000), zhvi_yoy: z.map((_, i) => i % 2 ? 250 : -100),
+    msp: constant(600000), msp_yoy: z.map((_, i) => i * 10),
+    dom: constant(30), rel: constant(1), hs: constant(5),
+  };
   return {
     f: Object.keys(cols), d: Object.values(cols), z, null_sentinel: S,
     dicts: { st: ["AL", "CO"], ci: ["Denver"], me: ["Denver, CO", "Tiny <Town>, CO"] },
@@ -29,46 +26,44 @@ function fixture(n) {
   };
 }
 
+const manifest = { generated_utc: "2026-10-24T00:00:00Z" };
+const pagesFor = (n, base = "/b/") => buildPages(fixture(n), manifest, base);
+const htmlOf = (pages, path = "metro/denver-co/") => pages.find((p) => p.path === path).html;
+
 test("slugs drop accents and punctuation", () => {
-  assert.equal(slugify("Denver, CO"), "denver-co");
-  assert.equal(slugify("Mayagüez, PR"), "mayaguez-pr");
-  assert.equal(slugify("Winston-Salem, NC"), "winston-salem-nc");
+  for (const [name, slug] of [
+    ["Denver, CO", "denver-co"], ["Mayagüez, PR", "mayaguez-pr"], ["Winston-Salem, NC", "winston-salem-nc"],
+  ]) assert.equal(slugify(name), slug);
 });
 
-test("pages exist for each state and each metro that passes the threshold", () => {
-  const { pages, metros } = buildPages(fixture(MIN_METRO_ZIPS), { generated_utc: "2026-10-24T00:00:00Z" }, "/Domapus/");
+test("threshold pages, hub navigation and panel slugs agree", () => {
+  const snap = fixture(MIN_METRO_ZIPS);
+  const { pages, metros } = buildPages(snap, manifest, "/Domapus/");
   assert.deepEqual(metros.map((m) => m.name), ["Denver, CO"]);
   assert.deepEqual(pages.map((p) => p.path), ["metro/denver-co/", "state/co/", "places/"]);
-});
-
-test("the hub links every state and metro page, and every page links back to it", () => {
-  const { pages } = buildPages(fixture(MIN_METRO_ZIPS), { generated_utc: "2026-10-24T00:00:00Z" }, "/b/");
-  const hub = pages.find((p) => p.path === "places/").html;
-  for (const p of pages.filter((x) => x.path !== "places/")) {
+  const preview = buildPages(snap, manifest, "/b/");
+  const hub = htmlOf(preview.pages, "places/");
+  for (const p of preview.pages.filter((x) => x.path !== "places/")) {
     assert.ok(hub.includes(`href="/b/${p.path}"`), p.path);
     assert.match(p.html, /<p class="crumbs"><a href="\/b\/">Domapus<\/a> \/ <a href="\/b\/places\/">All places<\/a>/);
     assert.ok(p.html.includes('<footer>') && p.html.includes('href="/b/places/">All states and metros'));
   }
-});
-
-test("the panel's metro links come from the same list the pages do", () => {
-  const snap = fixture(MIN_METRO_ZIPS);
-  const { metros } = buildPages(snap, { generated_utc: "2026-10-24T00:00:00Z" }, "/b/");
-  assert.deepEqual(metroPageSlugs(snap), Object.fromEntries(metros.map((m) => [m.name, m.slug])));
+  assert.deepEqual(metroPageSlugs(snap), Object.fromEntries(preview.metros.map((m) => [m.name, m.slug])));
   assert.deepEqual(metroPageSlugs(snap), { "Denver, CO": "denver-co" });
 });
 
 test("a metro page names the place, links home, ranks reliable ZIPs and escapes text", () => {
-  const { pages } = buildPages(fixture(12), { generated_utc: "2026-10-24T00:00:00Z" }, "/base/");
-  const html = pages.find((p) => p.path === "metro/denver-co/").html;
-  assert.match(html, /<title>Denver, CO housing market by ZIP code, September 2026 \| Domapus<\/title>/);
-  assert.match(html, /<link rel="canonical" href="https:\/\/jasperwchen.github.io\/base\/metro\/denver-co\/">/);
-  assert.match(html, /href="\/base\/state\/co\/"/);
-  assert.match(html, /src="\/base\/\?embed=1&amp;metric=zhvi&amp;lat=/);
-  assert.match(html, /<h3>Rising<\/h3><ol><li><a href="\/base\/\?zip=80001&amp;metric=zhvi"/);
-  assert.match(html, /has a total of 12 ZIP codes with housing data, 12 of them with Redfin sales data/);
-  assert.match(html, /From September 2025 to September 2026, the Zillow Home Value Index increased in 6 ZIP codes and decreased in 6\./);
-  assert.match(html, /<a class="cta" href="[^"]+" target="_blank" rel="noopener">Open the full map<\/a>/);
+  const html = htmlOf(pagesFor(12, "/base/").pages);
+  for (const pattern of [
+    /<title>Denver, CO housing market by ZIP code, September 2026 \| Domapus<\/title>/,
+    /<link rel="canonical" href="https:\/\/jasperwchen.github.io\/base\/metro\/denver-co\/">/,
+    /href="\/base\/state\/co\/"/,
+    /src="\/base\/\?embed=1&amp;metric=zhvi&amp;lat=/,
+    /<h3>Rising<\/h3><ol><li><a href="\/base\/\?zip=80001&amp;metric=zhvi"/,
+    /has a total of 12 ZIP codes with housing data, 12 of them with Redfin sales data/,
+    /From September 2025 to September 2026, the Zillow Home Value Index increased in 6 ZIP codes and decreased in 6\./,
+    /<a class="cta" href="[^"]+" target="_blank" rel="noopener">Open the full map<\/a>/,
+  ]) assert.match(html, pattern);
   assert.doesNotMatch(html, /<Town>/);
 });
 
@@ -91,13 +86,14 @@ test("the ranked lists are the extremes of the rankable ZIPs, in order, and neve
   const col = (name) => snap.d[snap.f.indexOf(name)];
   // A shuffled order, an unrankable ZIP at each extreme, and one rankable ZIP with no change.
   col("zhvi_yoy").forEach((_, i, a) => { a[i] = ((i * 7) % 23) * 100 - 1100; });
-  col("rel")[3] = 0; col("zhvi_yoy")[3] = 99_900;
-  col("rel")[4] = 0; col("zhvi_yoy")[4] = -99_900;
+  for (const [i, yoy] of [[3, 99_900], [4, -99_900]]) {
+    col("rel")[i] = 0;
+    col("zhvi_yoy")[i] = yoy;
+  }
   col("zhvi_yoy")[5] = S;
   // Sale-price change must not steer the order.
   col("msp_yoy").forEach((_, i, a) => { a[i] = i * 1000; });
-  const html = buildPages(snap, { generated_utc: "2026-10-24T00:00:00Z" }, "/b/")
-    .pages.find((p) => p.path === "metro/denver-co/").html;
+  const html = htmlOf(buildPages(snap, manifest, "/b/").pages);
   const listed = (h) => [...html.split(`<h3>${h}</h3>`)[1].split("</ol>")[0].matchAll(/zip=(\d+)/g)].map((m) => m[1]);
   const rising = listed("Rising");
   const falling = listed("Falling");

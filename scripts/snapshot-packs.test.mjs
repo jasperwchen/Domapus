@@ -7,6 +7,7 @@ import { ZipTable } from '../src/lib/zip-table.ts';
 
 const snapshot = JSON.parse(await readFile('tests/golden/snapshot_50.json', 'utf8'));
 snapshot.release_id = 'a'.repeat(64);
+const omitted = ["f_h12", "f_sigma", "f_tier"];
 const read = (payload) => {
   const wire = JSON.parse(JSON.stringify(payload));
   assert.ok(isSnapshotPayload(wire));
@@ -15,32 +16,30 @@ const read = (payload) => {
 
 test('packs cover the snapshot and round-trip through the browser reader', () => {
   const { core, ...packs } = cutSnapshotPacks(snapshot);
-  assert.deepEqual(core.z, snapshot.z);
-  assert.deepEqual(core.breaks, snapshot.breaks);
-  assert.deepEqual(core.dicts, snapshot.dicts);
-  assert.equal(core.release_id, snapshot.release_id);
+  for (const key of ["z", "breaks", "dicts", "release_id"]) assert.deepEqual(core[key], snapshot[key], key);
 
-  const kept = snapshot.f.filter(name => !['f_h12', 'f_sigma', 'f_tier'].includes(name));
-  const counts = new Map(core.f.map(name => [name, 1]));
-  const starter = read(core);
-  let merged = ZipTable.from(starter.header, starter.buffers);
+  const kept = snapshot.f.filter(name => !omitted.includes(name));
+  const tableOf = (payload) => {
+    const { header, buffers } = read(payload);
+    return ZipTable.from(header, buffers);
+  };
+  let merged = tableOf(core);
 
   for (const pack of Object.values(packs).reverse()) {
     assert.equal(pack.release_id, snapshot.release_id);
     assert.equal(pack.n, snapshot.z.length);
     assert.equal('z' in pack, false);
-    for (const column of pack.f) counts.set(column, (counts.get(column) ?? 0) + 1);
     const { header, buffers } = read(pack);
     merged = merged.merge(header, buffers);
   }
 
+  const counts = Map.groupBy([core, ...Object.values(packs)].flatMap((pack) => pack.f), (column) => column);
   assert.deepEqual([...counts.keys()].sort(), kept.sort());
-  for (const [name, count] of counts) assert.equal(count, name === 'hs_yoy' ? 3 : 1, name);
-  const full = read(snapshot);
-  const table = ZipTable.from(full.header, full.buffers);
+  for (const [name, occurrences] of counts) assert.equal(occurrences.length, name === 'hs_yoy' ? 3 : 1, name);
+  const table = tableOf(snapshot);
   for (const zip of snapshot.z) {
     const expected = table.get(zip);
-    for (const name of ['f_h12', 'f_sigma', 'f_tier']) delete expected[name];
+    for (const name of omitted) delete expected[name];
     assert.deepEqual(merged.get(zip), expected);
   }
 });

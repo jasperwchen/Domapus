@@ -1,31 +1,14 @@
-// Drops files Vite copies out of public/ that the deployed site never fetches.
-// preview.png (og:image) and the README screenshots are published on purpose.
-//
-// Usage: node scripts/prune-dist.mjs [dir] [--preview]
+// Drop pipeline inputs and preview-only duplicates; keep preview.png and production screenshots.
 import { rm, stat, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { excludedInputs } from "./stage-public.mjs";
 
 const args = process.argv.slice(2);
 const isPreview = args.includes("--preview");
 const DIST = args.find((a) => !a.startsWith("--")) ?? "dist";
 
-const ALWAYS = [
-  "data/archive",       // monthly snapshots; no code path reads them
-  "data/zcta-meta.csv", // pipeline input, read by pipeline/dim.py; the site never fetches it
-  "data/zcta-geom.csv", // pipeline input (polygon bounds), 2.0 MB
-  "data/orphans.json",
-  "data/us_zip_codes.pmtiles.metadata.json",
-  // The Cartographic Boundary shapefile the geometry build unpacks here. Gitignored, so it
-  // never reaches CI — but a local `npm run build` after a geometry run would otherwise
-  // publish 162 MB of source geometry and trip the deploy size guard.
-  "data/temp-geo",
-];
-
-// Linked only from the production URL, so a preview copy is dead weight.
-const PREVIEW_ONLY = [
-  "show.png",
-  "readme",
-];
+const ALWAYS = excludedInputs.map((name) => `data/${name}`);
+const PREVIEW_ONLY = ["show.png", "readme"];
 
 let freed = 0;
 for (const rel of isPreview ? [...ALWAYS, ...PREVIEW_ONLY] : ALWAYS) {

@@ -1,12 +1,6 @@
 name: Roll the copyright year
 
-# The start year (2025) is a statement of fact about when the work was first
-# published and never moves. The END year is the last year the work was modified,
-# so it has to advance, and nobody remembers to do it by hand.
-#
-# Runs a few minutes past midnight on 1 January rather than exactly at midnight:
-# the whole fleet's cron jobs land on :00, and this one does not care about a
-# seven-minute delay.
+# Keep the first publication year fixed; update the end year annually after the midnight cron rush.
 on:
   schedule:
     - cron: '7 0 1 1 *'
@@ -52,7 +46,4 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # Deliberately NOT calling deploy.yml here, unlike update_data.yml. A push
-      # made with GITHUB_TOKEN does not trigger workflows, but deploy.yml also
-      # carries `paths-ignore: ['**.md', 'docs/**']`, so a LICENSE.md-only commit
-      # would not deploy even from a human push. Nothing in dist/ reads the year.
+      # LICENSE.md-only commits are excluded from deploy and nothing in dist reads the year.

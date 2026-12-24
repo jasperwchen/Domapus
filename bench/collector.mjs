@@ -1,20 +1,6 @@
-// The in-page collector, installed via addInitScript before any app code runs so
-// no early entry is missed.
-//
-// EVERY OBSERVER IS OPTIONAL AND EVERY FIELD HAS A DEFAULT. The whole point of
-// this file is that the same runner can measure a 2025 commit and today's HEAD
-// and produce rows that line up. A browser or a build that cannot supply a metric
-// yields `null`, which `run.mjs` carries into the result — never a zero, because a
-// zero and "not measured" are different claims and conflating them is how an old
-// era comes to look faster than it was.
-
+// Install before app code; unavailable metrics stay null across browser versions.
 export const COLLECTOR = `
-// Every buffer is CAPPED. A run under 4x CPU throttling on slow 4G is minutes
-// long, and an uncapped array in a collector that lives that long is a leak that
-// only shows up on the slowest machine — which is exactly the machine the
-// benchmark is meant to model. The caps are far above any real count, so a capped
-// buffer means something is wrong rather than that a number was trimmed; the
-// *Dropped counters say so instead of the array silently lying.
+// Bound buffers even on slow, long runs; dropped counters expose truncation.
 const CAP = 20000;
 
 window.__bench = {
@@ -47,11 +33,7 @@ function obs(type, fn, extra) {
 obs("longtask", (e) => push(window.__bench.longTasks,
     { start: e.startTime, dur: e.duration }, "longTasksDropped"));
 
-// LoAF supersedes Long Tasks: it measures the whole frame — script, style, layout
-// and paint — rather than just the script task, so it sees jank that long tasks
-// miss entirely. Kept ALONGSIDE long tasks rather than replacing them, because
-// every baseline in bench/results predates Chrome 123 and TBT is the number those
-// baselines are quoted in.
+// LoAF includes layout and paint; keep long tasks for pre-Chrome-123 baselines.
 window.__bench.loafSupported = obs("long-animation-frame", (e) => {
   push(window.__bench.loafs, {
     start: e.startTime,
@@ -60,10 +42,7 @@ window.__bench.loafSupported = obs("long-animation-frame", (e) => {
   }, "loafsDropped");
 });
 
-// Event Timing gives per-interaction latency. In the field the Core Web Vital is
-// INP, the ~98th percentile of these; in a lab with a scripted interaction suite
-// the honest reading is the worst one observed, so that is what run.mjs reports
-// and it is named worstInteractionMs rather than inp.
+// Report worst observed lab interaction (field INP is a percentile).
 window.__bench.eventTimingSupported =
   obs("event", (e) => push(window.__bench.events,
         { name: e.name, dur: e.duration }, "eventsDropped"),
@@ -75,14 +54,10 @@ obs("layout-shift", (e) => {
   if (!e.hadRecentInput) { window.__bench.cls += e.value; window.__bench.shifts++; }
 });
 
-// Frame timing for a scripted interaction. rAF deltas are the only cross-version
-// way to see dropped frames; LoAF explains WHY a frame was slow but is not
-// available on the older builds this harness still has to measure.
+// rAF deltas work even on older browsers without LoAF.
 window.__benchFrames = {
   start() {
-    // Stop any loop a previous scenario left running. stop() is skipped when a
-    // scenario throws, and an orphaned rAF loop would keep filling an array
-    // nobody reads for the rest of the run.
+    // A failed scenario may have left its frame loop running.
     const prev = window.__bench.frames;
     if (prev) { prev.stopped = true; cancelAnimationFrame(prev.raf); }
 
@@ -101,12 +76,10 @@ window.__benchFrames = {
     rec.stopped = true;
     cancelAnimationFrame(rec.raf);
     window.__bench.frames = null;
-    const d = [];
-    for (let i = 1; i < rec.t.length; i++) d.push(rec.t[i] - rec.t[i - 1]);
+    const d = rec.t.slice(1).map((time, i) => time - rec.t[i]);
     if (d.length === 0) return { frames: 0, dropped: null, longestFrameMs: null, p95FrameMs: null };
     const sorted = d.slice().sort((a, b) => a - b);
-    // A frame is "dropped" when it took longer than one and a half 60 Hz frames.
-    // Not two: at 16.7 ms nominal, a 25 ms frame is already a visible hitch.
+    // A 25 ms frame is already visible jank at 60 Hz.
     return {
       frames: d.length,
       dropped: d.filter((x) => x > 25).length,

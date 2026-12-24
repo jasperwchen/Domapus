@@ -41,9 +41,7 @@ jobs:
         run: node --test scripts/stage-public.test.mjs scripts/build-pages.test.mjs scripts/snapshot-packs.test.mjs
 
       - name: Copyright year is current
-        # Backstop for the Jan-1 cron in license_year.yml. If that job fails or
-        # is disabled, this is what makes the drift visible instead of leaving a
-        # stale year on a public repo for a year.
+        # Catch stale copyright years if the Jan-1 cron fails.
         run: node scripts/update_license_year.mjs --check
 
   pipeline:
@@ -58,31 +56,12 @@ jobs:
           cache: pip
 
       - name: Install pipeline deps
-        # --only-binary=:all: turns "this pin has no wheel for the pinned Python"
-        # into an immediate, legible failure. Without it pip silently falls back
-        # to a source build, and pyarrow from source needs Arrow C++ via CMake —
-        # which spent four minutes compiling and then failed with
-        # "Could not find a package configuration file provided by Arrow",
-        # an error that says nothing about the actual cause.
-        #
-        # A BLOCK SCALAR, not `run: pip install ...`. A plain YAML scalar may not
-        # contain ": " (colon-space), and `--only-binary=:all: -r` has one. As a
-        # plain scalar GitHub rejects the whole file and the run shows up named
-        # ".github/workflows/ci.yml" instead of "CI", with no job ever starting.
+        # Require wheels to fail before an Arrow C++ source build; use a block scalar for ": ".
         run: |
           pip install --only-binary=:all: -r requirements-dev.txt
 
       - name: Ban implicit deduplication
-        # drop_duplicates and groupby().last() delegate the tie-break to a sort
-        # algorithm's internals. That is exactly how an arbitrary property type
-        # per ZIP shipped for months. Use an explicit named reducer instead, so
-        # the choice is written down in source.
-        #
-        # The pattern requires a leading `.` and only scans *.py, so the prose in
-        # this repo that EXPLAINS the ban does not trip it. The first version had
-        # no leading dot and matched its own docstrings plus stale .pyc files, so
-        # it would have failed every CI run — a check that fails always is a check
-        # that gets deleted.
+        # Require explicit tie-breaks; a leading dot and *.py scan avoid matching explanatory prose.
         run: |
           if grep -rnE --include='*.py'                '^[^#]*(\.drop_duplicates\(|\.groupby\([^)]*\)\.(last|first)\()' pipeline/; then
             echo "::error::drop_duplicates/groupby().last()/.first() are banned in pipeline/."
@@ -90,10 +69,7 @@ jobs:
           fi
 
       - name: Workflow YAML is parseable
-        # Catches a sibling workflow GitHub would silently refuse to run. It
-        # cannot catch THIS file breaking itself — a workflow that will not parse
-        # never reaches the job that checks it — which is why the same script is
-        # in .githooks/pre-commit, where it runs before the push.
+        # The pre-commit check also catches this workflow breaking its own YAML.
         run: python scripts/check_workflows.py
 
       - name: Test pipeline

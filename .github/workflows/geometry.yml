@@ -1,12 +1,6 @@
 name: Geometry
 
-# Dispatch-only. The ZCTA delineation changes decennially and the Cartographic Boundary
-# file is re-cut about annually, so there is nothing here worth a schedule — and a 40-minute
-# tiling job on a cron is a good way to burn Actions minutes rebuilding an identical archive.
-#
-# Local runs are the normal path (`npm run geometry`, Docker Desktop running). This exists so
-# the build is reproducible by someone without Docker, and so the release is cut by a job
-# whose log records the exact invocations rather than by a laptop.
+# Dispatch only: geometry changes rarely, and the 40-minute job mirrors the local Docker build.
 on:
   workflow_dispatch:
     inputs:
@@ -34,9 +28,7 @@ jobs:
           npm install -g "$(node -p "require('./package.json').packageManager")"
           npm ci
 
-      # Same pinned image the local script uses, built from the committed Dockerfile rather
-      # than pulled from a third party — that Dockerfile plus build_geometry.sh is the whole
-      # reproducibility record the release notes point at.
+      # Build the same pinned image as the local script for reproducibility.
       - name: Build tippecanoe
         run: docker build -f Dockerfile.tippecanoe -t domapus/tippecanoe:2.78.0 .
 
@@ -49,7 +41,6 @@ jobs:
           unzip -q -o /tmp/cb.zip -d temp-data/temp-geo/cb_2020_us_zcta520_500k
           ls -l temp-data/temp-geo/cb_2020_us_zcta520_500k
 
-      # Every geometry check runs inside this script and fails the job.
       - name: Build and verify
         run: bash scripts/geometry/build_geometry.sh
 
@@ -76,8 +67,7 @@ jobs:
             public/data/zcta-geom.csv
           retention-days: 14
 
-      # The release notes carry the exact invocations, because they are the only
-      # reproducibility record for a binary that no longer lives in git.
+      # Record exact invocations so the release can be reproduced.
       - name: Publish the geometry release
         if: inputs.release_tag != ''
         env:
