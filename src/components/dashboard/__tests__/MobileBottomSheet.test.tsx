@@ -2,13 +2,24 @@ import { act, fireEvent, render, screen, cleanup } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MobileBottomSheet } from "../MobileBottomSheet";
 
-describe("close animation", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  });
-  afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+function sheetFixture(children: React.ReactNode = "Details") {
+  const onClose = vi.fn();
+  const onExited = vi.fn();
+  const sheet = (isOpen: boolean) => (
+    <MobileBottomSheet isOpen={isOpen} onClose={onClose} onExited={onExited}>{children}</MobileBottomSheet>
+  );
+  const view = render(sheet(true));
+  act(() => vi.advanceTimersByTime(50));
+  return { ...view, onClose, onExited, close: () => view.rerender(sheet(false)) };
+}
+
+describe("close animation", () => {
   it("keeps details nonmodal and closes with Escape without stealing focus from search", () => {
     const onClose = vi.fn();
     const { rerender } = render(<>
@@ -31,47 +42,25 @@ describe("close animation", () => {
     expect(search).toHaveFocus();
   });
 
-  it("returns focus to the opener when closing from the sheet", () => {
+  it.each(["unmount", "close animation"])("returns focus to the opener after %s", how => {
     const opener = document.createElement("button");
     document.body.append(opener);
     opener.focus();
-    const { unmount } = render(<MobileBottomSheet isOpen onClose={() => {}}>Details</MobileBottomSheet>);
-    act(() => vi.advanceTimersByTime(50));
+    const { unmount, close } = sheetFixture();
     expect(screen.getByRole("dialog")).toHaveFocus();
-    unmount();
-    expect(opener).toHaveFocus();
-    opener.remove();
-  });
-
-  it("returns focus to the opener after the normal close animation", () => {
-    const opener = document.createElement("button");
-    document.body.append(opener);
-    opener.focus();
-    const { rerender } = render(<MobileBottomSheet isOpen onClose={() => {}}>Details</MobileBottomSheet>);
-    act(() => vi.advanceTimersByTime(50));
-    expect(screen.getByRole("dialog")).toHaveFocus();
-    rerender(<MobileBottomSheet isOpen={false} onClose={() => {}}>Details</MobileBottomSheet>);
-    act(() => vi.advanceTimersByTime(300));
+    if (how === "unmount") unmount();
+    else {
+      close();
+      act(() => vi.advanceTimersByTime(300));
+    }
     expect(opener).toHaveFocus();
     opener.remove();
   });
 
   it("calls onExited after the close animation, not when close starts", () => {
-    const onClose = vi.fn();
-    const onExited = vi.fn();
-    const { rerender } = render(
-      <MobileBottomSheet isOpen onClose={onClose} onExited={onExited}>
-        <div>ZIP 30309 details</div>
-      </MobileBottomSheet>,
-    );
-    act(() => vi.advanceTimersByTime(50));
+    const { onExited, close } = sheetFixture(<div>ZIP 30309 details</div>);
     expect(screen.getByText("ZIP 30309 details")).toBeVisible();
-
-    rerender(
-      <MobileBottomSheet isOpen={false} onClose={onClose} onExited={onExited}>
-        <div>ZIP 30309 details</div>
-      </MobileBottomSheet>,
-    );
+    close();
     expect(onExited).not.toHaveBeenCalled();
     expect(screen.getByText("ZIP 30309 details")).toBeVisible();
 
@@ -82,12 +71,7 @@ describe("close animation", () => {
 });
 
 describe("sheet drag velocity", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(0);
-    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  });
-  afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+  beforeEach(() => vi.setSystemTime(0));
 
   it.each([
     { movementMs: 500, pauseMs: 10, end: "pointerup", closes: false },
@@ -95,9 +79,7 @@ describe("sheet drag velocity", () => {
     { movementMs: 20, pauseMs: 1, end: "pointercancel", closes: false },
     { movementMs: 20, pauseMs: 1, end: "pointerup", closes: true },
   ])("snaps using the recent gesture: %j", ({ movementMs, pauseMs, end, closes }) => {
-    const onClose = vi.fn();
-    render(<MobileBottomSheet isOpen onClose={onClose}>Details</MobileBottomSheet>);
-    act(() => vi.advanceTimersByTime(50));
+    const { onClose } = sheetFixture();
     const handle = screen.getByRole("dialog").querySelector(".touch-none")!;
     Object.assign(handle, { setPointerCapture: vi.fn(), releasePointerCapture: vi.fn() });
     const pointer = (type: string, y: number) => fireEvent(handle,

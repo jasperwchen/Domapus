@@ -1,7 +1,3 @@
-// Who decides a ZIP's class. Exactly one source is live: `PaintTableSource` (fixed scale,
-// default) or `ViewportClassSource` (auto-scale). Each new source bumps the epoch, and the
-// painter rewrites the full ZIP set, so modes never leave stale colours.
-
 import type * as maplibregl from "maplibre-gl";
 import type { PaintTable } from "./paint-table";
 import { span } from "./perf";
@@ -9,81 +5,53 @@ import { fitBreaks } from "./classing";
 import { WIRE_OF, type ZipTable } from "./zip-table";
 
 export interface ClassSource {
-  /** 0..K-1, or -1 for no data. */
+  // -1 for no data.
   classOf(zip: string): number;
-  /** Bumped whenever `classOf` would answer differently. */
   readonly epoch: number;
-  /** Every ZIP this source can answer for. Stable identity per epoch. */
   readonly zips: readonly string[];
-  /** Class boundaries, low to high. `CLASSES - 1` of them. For the legend. */
   readonly breaks: readonly number[];
 }
 
 // Module-wide so two sources never share an epoch (the painter would skip a redraw).
 let nextEpoch = 1;
 
-/** Class index for `value` given ascending `breaks`. Values below the first
- *  break are class 0; values at or above the last are class CLASSES-1. */
 export function classify(value: number, breaks: readonly number[]): number {
   let k = 0;
   while (k < breaks.length && value >= breaks[k]) k++;
   return k;
 }
 
-/** The pipeline's byte-per-ZIP table. The pipeline asserts it agrees with the snapshot. */
 export class PaintTableSource implements ClassSource {
   readonly epoch = nextEpoch++;
-  readonly zips: readonly string[];
-  readonly breaks: readonly number[];
-
   constructor(
     private readonly table: PaintTable,
-    breaks: readonly number[] | undefined,
-    zips: readonly string[],
+    readonly breaks: readonly number[] = [],
+    readonly zips: readonly string[],
     _metric?: string,
-  ) {
-    this.breaks = breaks ?? [];
-    this.zips = zips;
-  }
+  ) {}
 
   classOf(zip: string): number {
     return this.table.classOf(zip);
   }
 }
 
-/** One metric's classing, from the manifest. The frontend never picks a scheme itself. */
 export interface ClassingSpec {
-  /** `quantile`, `log_equal_p1_p99` or `equal_interval_0_100`. */
   scheme?: string;
-  /** `rankable` for an estimated statistic, `all_reporting` for an exact count. */
   break_gate?: string | null;
-  /** The national boundaries, used when a viewport cut is not honest. */
   breaks?: readonly number[];
 }
 
-/**
- * Auto-scale: the pipeline's own scheme and break gate, re-cut over the ZIPs in view.
- *
- * Both must match the pipeline or the toggle changes more than the sample: plain quantiles
- * moved 28.6% of ZIPs into the two darkest zhvi classes vs 6.0% fixed, and an ungated sample
- * gave zhvi 26,262 voters vs the pipeline's 9,452. ZIPs outside the view answer -1. When no
- * honest cut exists it defers to the national table.
- */
-export class ViewportClassSource implements ClassSource {
-  readonly epoch = nextEpoch++;
-  readonly zips: readonly string[];
-  readonly breaks: readonly number[];
-  private readonly classes = new Map<string, number>();
-  private readonly deferred: boolean;
+// Use the pipeline's scheme and gate. Plain quantiles put 28.6% in the darkest two classes vs 6% fixed.
+export class ViewportClassSource extends PaintTableSource {
+  private readonly classes?: Map<string, number>;
 
   constructor(
     store: ZipTable,
-    private readonly table: PaintTable,
+    table: PaintTable,
     metric: string,
     visibleRows: Int32Array,
     spec: ClassingSpec = {},
   ) {
-    this.zips = store.zips;
     const wire = WIRE_OF[metric] ?? metric;
     const gated = spec.break_gate !== "all_reporting";
 
@@ -96,35 +64,27 @@ export class ViewportClassSource implements ClassSource {
       sample.push(v);
     }
 
-    const fitted = span(
-      "class:breaks",
-      () => fitBreaks(spec.scheme, sample),
-      { metric, n: sample.length },
-    );
-    this.deferred = fitted === null;
-    this.breaks = fitted ?? spec.breaks ?? [];
-    if (this.deferred) return;
+    const fitted = span("class:breaks", () => fitBreaks(spec.scheme, sample), { metric, n: sample.length });
+    super(table, fitted ?? spec.breaks, store.zips);
+    if (!fitted) return;
 
-    span("class:assign", () => {
+    this.classes = span("class:assign", () => {
+      const classes = new Map<string, number>();
       for (let i = 0; i < visibleRows.length; i++) {
         const row = visibleRows[i];
         const v = store.valueAt(wire, row);
-        if (v !== null) this.classes.set(store.zips[row], classify(v, this.breaks));
+        if (v !== null) classes.set(store.zips[row], classify(v, fitted));
       }
+      return classes;
     }, { metric });
   }
 
   classOf(zip: string): number {
-    if (this.deferred) return this.table.classOf(zip);
-    return this.classes.get(zip) ?? -1;
+    return this.classes ? this.classes.get(zip) ?? -1 : super.classOf(zip);
   }
 }
 
-/**
- * Rows whose real polygon bbox intersects the viewport: the auto-scale sample. Kept separate
- * from `loadedZips` (the painting scope); conflating them was the original auto-scale bug.
- * A flat scan over ~33k rows is ~0.1 ms, so no spatial index.
- */
+// Loaded tiles extend beyond the view. Intersect real polygon bounds for the sample.
 export function visibleZipRows(
   loaded: readonly string[],
   store: ZipTable,
@@ -141,9 +101,8 @@ export function visibleZipRows(
     const row = store.rowOf(zip);
     if (row < 0) continue;
     const bounds = store.boundsOf(row);
-    if (!bounds) continue;
-    if (bounds.east < west || bounds.west > east) continue;
-    if (bounds.north < south || bounds.south > north) continue;
+    if (!bounds || bounds.east < west || bounds.west > east ||
+        bounds.north < south || bounds.south > north) continue;
     out[k++] = row;
   }
   return out.subarray(0, k);

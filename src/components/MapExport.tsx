@@ -12,11 +12,7 @@ interface MapExportProps {
   store: ZipTable | null;
   onOpen: () => void;
   selectedMetric: string;
-  /** The class boundaries the map is painting, from the manifest. Passed
-   *  through so the exported map is coloured by the same authority as the live
-   *  one instead of re-deriving a scale of its own. */
   breaks: readonly number[] | null;
-  /** The metric's scheme and break gate, so the export can cut a state or metro scale. */
   classing?: ClassingSpec | null;
   onExportModeChange: (isExportMode: boolean) => void;
 }
@@ -30,15 +26,12 @@ export function MapExport({ store, onOpen, selectedMetric, breaks, classing = nu
     onExportModeChange(isExportMode);
   }, [isExportMode, onExportModeChange]);
 
-  // Leaving for methodology from the export's top bar closes it: the dialog sits in the
-  // browser's top layer, above the page that replaced the map.
+  // Close the top-layer dialog when the map is hidden.
   useEffect(() => {
     if (!visible) setIsExportMode(false);
   }, [visible]);
 
-  const handleClose = () => {
-    setIsExportMode(false);
-  };
+  const handleClose = () => setIsExportMode(false);
 
   const handleExportClick = () => {
     onOpen();
@@ -65,10 +58,7 @@ export function MapExport({ store, onOpen, selectedMetric, breaks, classing = nu
           <ExportSidebar
             allZipData={store.toRecord()}
             zhviPeriod={store.header.zhvi_month ?? null}
-            selectedMetric={selectedMetric}
-            breaks={breaks}
-            classing={classing}
-            onClose={handleClose}
+            selectedMetric={selectedMetric} breaks={breaks} classing={classing} onClose={handleClose}
           />
         </Suspense>
       ) : loading)}

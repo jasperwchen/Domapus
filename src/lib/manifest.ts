@@ -1,7 +1,7 @@
 // `manifest.json`, plus the handoff from the boot script in index.html, which starts the
 // manifest and paint fetches before the bundle parses.
 
-import { dataUrl } from "./data-url";
+import { cachedRequest, fetchData } from "./data-url";
 import { ZIP_SPACE } from "./snapshot";
 
 export interface PaintAsset {
@@ -60,13 +60,16 @@ interface BootPayload {
   metric: string;
 }
 
+type BootWindow = Window & {
+  __domapusBoot?: Promise<BootPayload | null>;
+  __domapusManifest?: Promise<Manifest | null>;
+};
+
 const paintPromises = new Map<string, Promise<ArrayBuffer>>();
 
 /** The boot fetch, if it succeeded. Safe to read repeatedly: `PaintTable.from` does not consume the buffer. */
 export function boot(): Promise<BootPayload | null> {
-  const w = window as unknown as Record<string, unknown>;
-  const p = w.__domapusBoot as Promise<BootPayload | null> | undefined;
-  return p?.then((payload) => {
+  return (window as BootWindow).__domapusBoot?.then((payload) => {
     if (payload?.paint.byteLength === ZIP_SPACE) {
       const file = payload.manifest.assets?.paint?.[payload.metric]?.file;
       if (file && !paintPromises.has(file)) paintPromises.set(file, Promise.resolve(payload.paint));
@@ -77,14 +80,13 @@ export function boot(): Promise<BootPayload | null> {
 
 /** The manifest can be ready while the boot paint is still downloading. */
 export function bootManifest(): Promise<Manifest | null> | undefined {
-  return (window as unknown as { __domapusManifest?: Promise<Manifest | null> }).__domapusManifest;
+  return (window as BootWindow).__domapusManifest;
 }
 
 /** `fresh` revalidates past the HTTP cache: Pages serves JSON with max-age=600. */
 export function fetchManifest(fresh = false): Promise<Manifest> {
-  return fetch(dataUrl("manifest.json"), { cache: fresh ? "no-cache" : "default", signal: AbortSignal.timeout(30_000) }).then((r) => {
-    if (!r.ok) throw new Error(`manifest.json returned ${r.status}`);
-    return r.json() as Promise<Manifest>;
+  return fetchData<Manifest>("manifest.json", r => r.json(), {
+    cache: fresh ? "no-cache" : "default", signal: AbortSignal.timeout(30_000),
   });
 }
 
@@ -93,21 +95,11 @@ export function fetchPaint(manifest: Manifest, metric: string): Promise<ArrayBuf
   const asset = manifest.assets?.paint?.[metric];
   if (!asset) throw new Error(`manifest declares no paint table for ${metric}`);
   const { file } = asset;
-  let promise = paintPromises.get(file);
-  if (!promise) {
-    promise = fetch(dataUrl(file), { signal: AbortSignal.timeout(30_000) }).then(async (r) => {
-      if (!r.ok) throw new Error(`${file} returned ${r.status}`);
-      const buffer = await r.arrayBuffer();
-      // Leave invalid bodies to PaintTable.from so the dashboard can retry the file.
-      if (buffer.byteLength !== ZIP_SPACE) paintPromises.delete(file);
-      return buffer;
-    }).catch((err: unknown) => {
-      paintPromises.delete(file);
-      throw err;
-    });
-    paintPromises.set(file, promise);
-  }
-  return promise;
+  // A short body still reaches PaintTable.from, but is not cached.
+  return cachedRequest(paintPromises, file, () =>
+    fetchData(file, response => response.arrayBuffer(), { signal: AbortSignal.timeout(30_000) }),
+    buffer => buffer.byteLength === ZIP_SPACE,
+  );
 }
 
 export function prefetchPaints(manifest: Manifest): void {

@@ -1,8 +1,5 @@
 html, body {
-  height: 100%;
-  width: 100%;
-  margin: 0;
-  padding: 0;
+  @apply h-full w-full m-0 p-0;
 }
 
 /* Index locks scrolling while mounted; other routes scroll normally. */
@@ -17,11 +14,9 @@ html:has(body.app-scroll-locked) {
 
 @layer base {
   :root {
-    /* Base colors */
     --background: 210 40% 98%;
     --foreground: 222.2 84% 4.9%;
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
     --popover: 0 0% 100%;
     --popover-foreground: 222.2 84% 4.9%;
     --primary: 221.2 83.2% 53.3%;
@@ -39,47 +34,13 @@ html:has(body.app-scroll-locked) {
     --ring: 221.2 83.2% 53.3%;
     --radius: 0.5rem;
 
-    /* Dashboard colors */
     --dashboard-bg: 210 20% 98%;
     --dashboard-panel: 0 0% 100%;
     --dashboard-border: 214.3 31.8% 91.4%;
     --dashboard-text-primary: 222.2 84% 4.9%;
     --dashboard-text-secondary: 215.4 16.3% 46.9%;
-
   }
 
-  .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 217.2 91.2% 59.8%;
-    --primary-foreground: 222.2 84% 4.9%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 224.3 76.3% 94.1%;
-
-    /* Dashboard dark colors */
-    --dashboard-bg: 222.2 84% 4.9%;
-    --dashboard-panel: 217.2 32.6% 17.5%;
-    --dashboard-border: 217.2 32.6% 27.5%;
-    --dashboard-text-primary: 210 40% 98%;
-    --dashboard-text-secondary: 215 20.2% 65.1%;
-
-  }
-}
-
-@layer base {
   * {
     @apply border-border;
   }
@@ -89,15 +50,17 @@ html:has(body.app-scroll-locked) {
   }
 }
 
-/* MapLibre GL JS map improvements */
 .maplibregl-map {
   background: hsl(var(--dashboard-bg)) !important;
   contain: layout style paint;
 }
 
-/* MapLibre popup styles */
 .maplibregl-popup-content {
   border-radius: 8px;
+}
+
+.maplibregl-popup-content,
+.zip-tooltip {
   box-shadow:
     0 4px 6px -1px rgb(0 0 0 / 0.1),
     0 2px 4px -2px rgb(0 0 0 / 0.1);
@@ -107,13 +70,6 @@ html:has(body.app-scroll-locked) {
   border-top-color: white;
 }
 
-.zip-tooltip {
-  box-shadow:
-    0 4px 6px -1px rgb(0 0 0 / 0.1),
-    0 2px 4px -2px rgb(0 0 0 / 0.1);
-}
-
-/* MapLibre popup custom styling */
 .zip-tooltip .maplibregl-popup-content {
   padding: 0;
   border-radius: 8px;
@@ -121,8 +77,7 @@ html:has(body.app-scroll-locked) {
 }
 
 @media (max-width: 768px) {
-  /* Two classes so this outranks maplibre-gl.css, which loads later with the same one-class
-     selector and silently kept every phone button at 29px. Covers zoom, compass and reset alike. */
+  /* The extra selector outranks the later MapLibre CSS, which kept phone buttons at 29px. */
   .maplibregl-ctrl.maplibregl-ctrl-group button {
     width: 40px;
     height: 40px;
@@ -132,7 +87,6 @@ html:has(body.app-scroll-locked) {
   }
 
   .maplibregl-popup-content {
-    border-radius: 8px;
     max-width: 90vw;
   }
 
@@ -153,11 +107,6 @@ html:has(body.app-scroll-locked) {
   .h-screen-safe {
     height: 100vh;
     height: 100dvh;
-  }
-
-  .min-h-screen-safe {
-    min-height: 100vh;
-    min-height: 100dvh;
   }
 }
 

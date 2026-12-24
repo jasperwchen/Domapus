@@ -1,29 +1,21 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { render, act, cleanup } from "@testing-library/react";
+import { renderHook, act, cleanup } from "@testing-library/react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
-import { useEffect } from "react";
-import { useUrlState } from "@/hooks/useUrlState";
+import type { PropsWithChildren } from "react";
+import { useUrlState, type UrlState } from "@/hooks/useUrlState";
 import { routerBasename } from "../router-basename";
 
-// The URL the app writes into the address bar is the URL people copy and share. It used to be
-// "/Domapus?zip=..." and GitHub Pages redirects that, once, on every shared link.
-function Writer({ onReady }: { onReady: (write: ReturnType<typeof useUrlState>["setUrlState"]) => void }) {
-  const { setUrlState } = useUrlState();
-  useEffect(() => onReady(setUrlState), [onReady, setUrlState]);
-  return null;
-}
-
+// Dropping the trailing slash sends every copied link through a GitHub Pages redirect.
 function mount(base: string, start: string) {
   window.history.replaceState(null, "", start);
-  let write!: ReturnType<typeof useUrlState>["setUrlState"];
-  render(
-    <BrowserRouter basename={routerBasename(base)}>
-      <Routes>
-        <Route path="/" element={<Writer onReady={(w) => { write = w; }} />} />
-      </Routes>
-    </BrowserRouter>,
-  );
-  return (updates: Parameters<typeof write>[0]) => act(() => write(updates));
+  const { result } = renderHook(useUrlState, {
+    wrapper: ({ children }: PropsWithChildren) => (
+      <BrowserRouter basename={routerBasename(base)}>
+        <Routes><Route path="/" element={children} /></Routes>
+      </BrowserRouter>
+    ),
+  });
+  return (updates: Partial<UrlState>) => act(() => result.current.setUrlState(updates));
 }
 
 afterEach(() => {

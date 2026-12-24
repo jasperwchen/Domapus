@@ -4,9 +4,7 @@
 <head>
   <meta charset="UTF-8" />
 
-  <!-- public/404.html stashes the requested SPA path and bounces here. Restore it
-       in static HTML, before anything reads the URL: React Router reads location
-       once on mount and does not observe history.replaceState. -->
+  <!-- Restore the 404 bounce before the router mounts; it does not observe history.replaceState. -->
   <script>
     (function () {
       var stored;
@@ -42,7 +40,6 @@
     content="Interactive map showing ZIP-level housing data. Compare median prices, price per sqft, and days on market across 33,000+ U.S. ZIP codes.">
   <meta name="author" content="Wei Jasper Chen" />
 
-  <!-- SEO: Canonical Link -->
   <link rel="canonical" href="https://jasperwchen.github.io/Domapus/" />
   <link rel="preconnect" href="https://www.googletagmanager.com" crossorigin />
   <link rel="preconnect" href="https://www.google-analytics.com" crossorigin />
@@ -50,12 +47,8 @@
   <link rel="preconnect" href="https://tiles.basemaps.cartocdn.com" crossorigin />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 
-  <!-- Manifest and paint table start in the same tick; the paint filename map is
-       inlined at build time so the two fetches are not chained.
-       `crossorigin` is required on this as="fetch" preload even same-origin, or it
-       lands in a different cache entry from fetch() and downloads twice (measured:
-       bytes to first colour 27,780 -> 55,560 without it). The paint table is not
-       preloaded because its filename depends on ?metric=. -->
+  <!-- Start both requests together. The fetch preload needs crossorigin even same-origin:
+       without it, bytes to first colour doubled (27,780 to 55,560). -->
   <link rel="preload" href="%VITE_DATA_BASE%manifest.json" as="fetch" crossorigin />
   <script>
     (function () {
@@ -66,32 +59,30 @@
       // actually fetched, so a fallback is never labelled with the requested name.
       if (!Object.prototype.hasOwnProperty.call(paint, metric)) metric = 'zhvi';
       var file = paint[metric];
-      var ok = function (r) { if (!r.ok) throw new Error(r.status); return r; };
+      function load(file, method) {
+        return fetch(base + file, { signal: AbortSignal.timeout(30000) }).then(function (r) {
+          if (!r.ok) throw new Error(r.status);
+          return r[method]();
+        });
+      }
 
-      // The methodology page draws no map, so skip the paint table.
-      // Consumers treat a null boot as "fetch it yourself".
+      // Null tells consumers to fetch their own data.
       var mapless = /\/methodology\/?$/.test(location.pathname);
 
       var manifest = !mapless
-        ? fetch(base + 'manifest.json', { signal: AbortSignal.timeout(30000) })
-            .then(function (r) { return ok(r).json(); })
+        ? load('manifest.json', 'json')
         : Promise.resolve(null);
-      window.__domapusManifest = manifest.catch(function () { return null; });
-
-      // No inlined map (a build before the first pipeline run): resolve null.
+      var unavailable = function () { return null; };
+      window.__domapusManifest = manifest.catch(unavailable);
       window.__domapusBoot = file && !mapless
-        ? Promise.all([
-            manifest,
-            fetch(base + file, { signal: AbortSignal.timeout(30000) }).then(function (r) { return ok(r).arrayBuffer(); })
-          ]).then(function (v) {
-            if (v[0]?.assets?.paint?.[metric]?.file !== file) throw new Error('Release changed');
-            return { manifest: v[0], paint: v[1], metric: metric };
-          }).catch(function () { return null; })
+        ? Promise.all([manifest, load(file, 'arrayBuffer')]).then(function ([manifest, paint]) {
+            if (manifest?.assets?.paint?.[metric]?.file !== file) throw new Error('Release changed');
+            return { manifest: manifest, paint: paint, metric: metric };
+          }).catch(unavailable)
         : Promise.resolve(null);
     })();
   </script>
 
-  <!-- Favicon and Manifest links -->
   <link rel="icon" href="%BASE_URL%Logo.svg" type="image/svg+xml" />
   <link rel="icon" href="%BASE_URL%favicon.ico" type="image/x-icon" />
   <link rel="apple-touch-icon" sizes="180x180" href="%BASE_URL%apple-touch-icon.png" />
@@ -99,16 +90,13 @@
   <link rel="icon" type="image/png" sizes="16x16" href="%BASE_URL%favicon-16x16.png" />
   <link rel="manifest" href="%BASE_URL%site.webmanifest" />
 
-  <!-- Structured Data (JSON-LD) -->
   <script
     type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Domapus","url":"https://jasperwchen.github.io/Domapus/","applicationCategory":"VisualizationTool","operatingSystem":"Web Browser","description":"Monthly ZIP-code-level housing data visualization tool exploring prices and inventory trends."}</script>
 
-  <!-- Open Graph / Social Media -->
   <meta property="og:image" content="https://jasperwchen.github.io/Domapus/preview.png" />
   <meta property="og:url" content="https://jasperwchen.github.io/Domapus/" />
   <meta property="og:type" content="website" />
 
-  <!-- Twitter -->
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://jasperwchen.github.io/Domapus/preview.png" />
   <meta name="twitter:creator" content="@Jasperwchen" />

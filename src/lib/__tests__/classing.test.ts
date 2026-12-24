@@ -1,17 +1,9 @@
-// The honesty invariant for auto-scale: re-cutting a metric's own break
-// population under its own scheme must reproduce the breaks the pipeline
-// shipped. If it does not, then flipping "Adjust Contrast to View" on the full
-// national extent — where the viewport sample IS that population — repaints the
-// map, which is the toggle claiming to have done something it did not do.
-//
-// The fixture is the real published manifest, so this fails if the pipeline
-// changes a scheme and the frontend does not follow.
-
+// Full-extent auto-scale must reproduce the published national breaks.
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { areaBreaks, fitBreaks } from "../classing";
-import type { ZipData } from "@/components/dashboard/map/types";
+import { makeZip } from "@/test/zip-data";
 import { CLASSES } from "../choropleth";
 import { PAINTED_METRICS } from "../metrics";
 import { WIRE_OF } from "../zip-table";
@@ -39,17 +31,7 @@ function breakPopulation(metric: string, gate: string | null): number[] {
   return out;
 }
 
-// THE DEPLOY GATE. The published data and this build must agree on how many
-// classes there are, and when they do not the map paints nothing at all:
-// `PaintTable.from` refuses to construct on a class-count mismatch, which is the
-// guard doing its job and a grey map for the reader.
-//
-// `deploy.yml` also runs on push, so merging a class-count change before a data
-// run publishes exactly that pair. This test is what stops it — the order is push
-// the branch, dispatch `update_data.yml` against it, then merge once the 14-class
-// data is committed. The per-scheme comparisons below are skipped while the two
-// disagree, because comparing a 14-class cut against 7-class published breaks
-// produces eight diffs that all say this one thing.
+// Deploy gate: publish matching paint tables before merging a ramp-size change.
 const generationsAgree = manifest.classes === CLASSES;
 
 describe("the published data and this build are the same generation", () => {
@@ -69,30 +51,23 @@ describe.skipIf(!generationsAgree)("fitBreaks reproduces the pipeline", () => {
     expect(recomputable.length).toBeGreaterThanOrEqual(8);
   });
 
-  for (const [metric, spec] of recomputable) {
-    it(`${metric} (${spec.scheme})`, () => {
-      const sample = breakPopulation(metric, spec.break_gate ?? null);
-      const fitted = fitBreaks(spec.scheme, sample);
-      expect(fitted).not.toBeNull();
-      expect(fitted).toEqual(spec.breaks);
-    });
-  }
+  it.each(recomputable)("%s matches published breaks", (metric, spec) => {
+    const fitted = fitBreaks(spec.scheme, breakPopulation(metric, spec.break_gate ?? null));
+    expect(fitted).not.toBeNull();
+    expect(fitted).toEqual(spec.breaks);
+  });
 });
 
 describe("fitBreaks refuses rather than guesses", () => {
   const sample = Array.from({ length: 500 }, (_, i) => i + 1);
 
-  it("does not guess at a scheme it does not know", () => {
-    expect(fitBreaks("headroom_v3", sample)).toBeNull();
-  });
-
-  it("refuses a sample too small to cut", () => {
-    expect(fitBreaks("quantile", [1, 2, 3])).toBeNull();
-  });
-
-  it("refuses a degenerate sample rather than emitting tied edges", () => {
-    expect(fitBreaks("quantile", Array(50).fill(7))).toBeNull();
-    expect(fitBreaks("log_equal_p1_p99", Array(50).fill(7))).toBeNull();
+  it.each([
+    ["headroom_v3", sample],
+    ["quantile", [1, 2, 3]],
+    ["quantile", Array(50).fill(7)],
+    ["log_equal_p1_p99", Array(50).fill(7)],
+  ])("rejects an unsupported scheme or inadequate %s sample", (scheme, values) => {
+    expect(fitBreaks(scheme, values)).toBeNull();
   });
 
   it("keeps tied quantile edges, as the pipeline does, instead of falling back", () => {
@@ -114,24 +89,20 @@ describe("areaBreaks (the export's state or metro scale)", () => {
   // 30 ZIPs with enough sales to rank, and 10 thin ones at 5M that would own the top of any
   // cut they were allowed to vote in.
   const rows = [
-    ...Array.from({ length: 30 }, (_, i) => ({ zhvi: 200_000 + i * 10_000, rel: 2 })),
-    ...Array.from({ length: 10 }, () => ({ zhvi: 5_000_000, rel: 0 })),
-  ] as unknown as ZipData[];
+    ...Array.from({ length: 30 }, (_, i) => makeZip({ zhvi: 200_000 + i * 10_000, rel: 2 })),
+    ...Array.from({ length: 10 }, () => makeZip({ zhvi: 5_000_000, rel: 0 })),
+  ];
 
-  it("lets only rankable ZIPs vote on an estimated metric, as the pipeline does", () => {
-    const ranked = rows.filter((r) => (r.rel ?? 0) >= 1).map((r) => r.zhvi as number);
-    expect(areaBreaks(rows, "zhvi", { scheme: "quantile", break_gate: "rankable" }))
-      .toEqual(fitBreaks("quantile", ranked));
+  it.each(["rankable", "all_reporting"])("uses the %s break population", gate => {
+    const reporting = gate === "all_reporting" ? rows : rows.filter(r => (r.rel ?? 0) >= 1);
+    expect(areaBreaks(rows, "zhvi", { scheme: "quantile", break_gate: gate }))
+      .toEqual(fitBreaks("quantile", reporting.map(r => r.zhvi as number)));
   });
 
-  it("lets every reporting ZIP vote on an exact count", () => {
-    const all = rows.map((r) => r.zhvi as number);
-    expect(areaBreaks(rows, "zhvi", { scheme: "quantile", break_gate: "all_reporting" }))
-      .toEqual(fitBreaks("quantile", all));
-  });
-
-  it("gives up on an area too small to cut, and on a scale that ignores the area", () => {
-    expect(areaBreaks(rows.slice(0, 5), "zhvi", { scheme: "quantile", break_gate: "rankable" })).toBeNull();
-    expect(areaBreaks(rows, "zhvi", { scheme: "equal_interval_0_100" })).toBeNull();
+  it.each([
+    [rows.slice(0, 5), "quantile"],
+    [rows, "equal_interval_0_100"],
+  ])("gives up on a small area or fixed scale", (sample, scheme) => {
+    expect(areaBreaks(sample, "zhvi", { scheme, break_gate: "rankable" })).toBeNull();
   });
 });

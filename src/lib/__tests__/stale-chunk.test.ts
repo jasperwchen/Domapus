@@ -22,15 +22,10 @@ function fakeWindow(storage: Storage | null = null) {
 }
 
 describe("reloadOnStaleChunk", () => {
-  it("reloads once and swallows the error", () => {
+  it("reloads once, then lets a second failure reach the error boundary", () => {
     const { reload, fail } = fakeWindow();
     expect(fail()).toBe(true);
     expect(reload).toHaveBeenCalledTimes(1);
-  });
-
-  it("lets a second failure right after the reload reach the error boundary", () => {
-    const { reload, fail } = fakeWindow();
-    fail();
     expect(fail()).toBe(false);
     expect(reload).toHaveBeenCalledTimes(1);
   });

@@ -3,64 +3,17 @@ import tailwindcssAnimate from "tailwindcss-animate";
 
 export default {
 	darkMode: ["class"],
-	content: [
-		"./pages/**/*.{ts,tsx}",
-		"./components/**/*.{ts,tsx}",
-		"./app/**/*.{ts,tsx}",
-		"./src/**/*.{ts,tsx}",
-	],
-	prefix: "",
+	content: ["./src/**/*.{ts,tsx}"],
 	theme: {
-		container: {
-			center: true,
-			padding: '2rem',
-			screens: {
-				'2xl': '1400px'
-			}
-		},
 		extend: {
-			colors: {
-				border: 'hsl(var(--border))',
-				input: 'hsl(var(--input))',
-				ring: 'hsl(var(--ring))',
-				background: 'hsl(var(--background))',
-				foreground: 'hsl(var(--foreground))',
-				primary: {
-					DEFAULT: 'hsl(var(--primary))',
-					foreground: 'hsl(var(--primary-foreground))'
-				},
-				secondary: {
-					DEFAULT: 'hsl(var(--secondary))',
-					foreground: 'hsl(var(--secondary-foreground))'
-				},
-				destructive: {
-					DEFAULT: 'hsl(var(--destructive))',
-					foreground: 'hsl(var(--destructive-foreground))'
-				},
-				muted: {
-					DEFAULT: 'hsl(var(--muted))',
-					foreground: 'hsl(var(--muted-foreground))'
-				},
-				accent: {
-					DEFAULT: 'hsl(var(--accent))',
-					foreground: 'hsl(var(--accent-foreground))'
-				},
-				popover: {
-					DEFAULT: 'hsl(var(--popover))',
-					foreground: 'hsl(var(--popover-foreground))'
-				},
-				card: {
-					DEFAULT: 'hsl(var(--card))',
-					foreground: 'hsl(var(--card-foreground))'
-				},
-				dashboard: {
-					bg: 'hsl(var(--dashboard-bg))',
-					panel: 'hsl(var(--dashboard-panel))',
-					border: 'hsl(var(--dashboard-border))',
-					'text-primary': 'hsl(var(--dashboard-text-primary))',
-					'text-secondary': 'hsl(var(--dashboard-text-secondary))'
-				},
-			},
+			colors: Object.fromEntries([
+				'border', 'input', 'ring', 'background', 'foreground',
+				'primary', 'primary-foreground', 'secondary', 'secondary-foreground',
+				'destructive', 'destructive-foreground', 'muted', 'muted-foreground',
+				'accent', 'accent-foreground', 'popover', 'popover-foreground', 'card',
+				'dashboard-bg', 'dashboard-panel', 'dashboard-border',
+				'dashboard-text-primary', 'dashboard-text-secondary',
+			].map(token => [token, `hsl(var(--${token}))` as const])),
 			borderRadius: {
 				lg: 'var(--radius)',
 				md: 'calc(var(--radius) - 2px)',

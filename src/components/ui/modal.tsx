@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ModalContainer } from "./modal-context";
 
@@ -6,14 +6,13 @@ export function Modal({ children, label, onClose, className, busy = false }: {
   children: ReactNode; label: string; onClose: () => void; className?: string; busy?: boolean;
 }) {
   const [element, setElement] = useState<HTMLDialogElement | null>(null);
-  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!element) return;
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     element.showModal();
     return () => {
       element.close();
-      if (opener.current?.isConnected) opener.current.focus();
+      if (opener?.isConnected) opener.focus();
     };
   }, [element]);
   return createPortal(

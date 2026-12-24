@@ -1,7 +1,7 @@
 // Per-ZIP history, fetched on click and cached: index.json once, then one bucket per ZIP4.
 // Every failure returns null, so a dead network costs only the chart.
 
-import { dataUrl } from "./data-url";
+import { cachedRequest, fetchData } from "./data-url";
 import type { Manifest } from "./manifest";
 
 export interface SeriesNote {
@@ -13,7 +13,7 @@ export interface SeriesNote {
 export interface HistoryIndex {
   release_id?: string;
   bucket_depth: number;
-  /** Redfin period ends, ascending. Measured per release — never assume a length. */
+  /** Redfin period ends, ascending. Length varies by release. */
   periods: string[];
   /** ZHVI months, ascending. */
   zhvi_months: string[];
@@ -40,80 +40,52 @@ export interface HistoryResult {
   series: ZipHistory;
 }
 
-let indexPromise: Promise<HistoryIndex | null> | null = null;
-const buckets = new Map<string, Promise<Record<string, ZipHistory> | null>>();
+type Bucket = Record<string, ZipHistory>;
+type Cache<T> = Map<string, Promise<T | null>>;
+let indexes: Cache<HistoryIndex> = new Map();
+let buckets: Cache<Bucket> = new Map();
 let release: Manifest | null = null;
 
 export function setHistoryRelease(manifest: Manifest): void {
   if (release?.generated_utc === manifest.generated_utc && release?.release_id === manifest.release_id) return;
   release = manifest;
-  indexPromise = null;
-  buckets.clear();
+  // Replacing the caches keeps an old request from evicting its successor.
+  indexes = new Map();
+  buckets = new Map();
 }
 
-function historyFile(name: string): string {
-  return (release?.assets.history ?? "history/<zip4>.json").replace("<zip4>", name);
-}
-
-async function getJson<T>(file: string): Promise<T | null> {
+async function getJson<T>(name: string): Promise<T | null> {
+  const file = (release?.assets.history ?? "history/<zip4>.json").replace("<zip4>", name);
   try {
-    const res = await fetch(dataUrl(file), { signal: AbortSignal.timeout(30_000) });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
+    return await fetchData<T>(file, r => r.json(), { signal: AbortSignal.timeout(30_000) });
   } catch {
     return null;
   }
 }
 
-function loadIndex(): Promise<HistoryIndex | null> {
-  if (!indexPromise) {
-    const expected = release;
-    indexPromise = getJson<HistoryIndex>(historyFile("index")).then((idx) => {
-      // A bad index is worse than no index: it would produce a chart with the wrong x-axis.
-      if (!idx || !Array.isArray(idx.periods) || !Array.isArray(idx.zhvi_months)
-          || (expected?.release_id && idx.release_id !== expected.release_id)
-          || (expected && (idx.periods.at(-1) !== expected.redfin.period_end
-            || idx.zhvi_months.at(-1) !== expected.zhvi.period_end))) {
-        // Not cached: one dropped request used to disable every chart until reload.
-        if (expected === release) indexPromise = null;
-        return null;
-      }
-      return idx;
-    });
-  }
-  return indexPromise;
-}
-
-function loadBucket(name: string): Promise<Record<string, ZipHistory> | null> {
-  let p = buckets.get(name);
-  if (!p) {
-    const expected = release;
-    p = getJson<{ zips: Record<string, ZipHistory> }>(historyFile(name))
-      .then((b) => {
-        if (!b?.zips && expected === release) buckets.delete(name);
-        return b?.zips ?? null;
-      });
-    buckets.set(name, p);
-  }
-  return p;
-}
-
 export async function loadHistory(zip: string): Promise<HistoryResult | null> {
   const expected = release;
-  const index = await loadIndex();
+  const index = await cachedRequest(indexes, "index", async () => {
+    const idx = await getJson<HistoryIndex>("index");
+    // A mismatched release or period axis would put a chart on the wrong dates.
+    if (!idx || !Array.isArray(idx.periods) || !Array.isArray(idx.zhvi_months)
+        || (expected?.release_id && idx.release_id !== expected.release_id)
+        || (expected && (idx.periods.at(-1) !== expected.redfin.period_end
+          || idx.zhvi_months.at(-1) !== expected.zhvi.period_end))) return null;
+    return idx;
+  }, Boolean);
   if (!index || expected !== release) return null;
-  // Slice from the zero-padded string. A numeric ZIP would drop the leading zero and send
-  // every New England and Puerto Rico lookup to a 404.
-  const zips = await loadBucket(zip.slice(0, index.bucket_depth));
+  // Slice the zero-padded ZIP string, preserving New England and Puerto Rico's leading zero.
+  const name = zip.slice(0, index.bucket_depth);
+  const zips = await cachedRequest(buckets, name, () =>
+    getJson<{ zips: Bucket }>(name).then(body => body?.zips ?? null), Boolean,
+  );
   const series = zips?.[zip];
   if (!series || expected !== release) return null;
   return { index, series };
 }
 
-/**
- * Forecast band at one horizon in level units: point * exp(q * sigma), since the model is on
- * log growth and `q` is published in sigma units.
- */
+// The model is on log growth; q is published in units of the ZIP's residual sigma.
 export function forecastBand(
   index: HistoryIndex,
   series: ZipHistory,
@@ -122,8 +94,7 @@ export function forecastBand(
 ): { point: number; lo: number; hi: number } | null {
   const point = series.f?.[horizonIdx];
   if (point == null || series.sig == null) return null;
-  const h = String(index.horizons[horizonIdx]);
-  const q = index.q?.[h]?.[level];
+  const q = index.q?.[String(index.horizons[horizonIdx])]?.[level];
   if (!q) return null;
   const sigma = series.sig / (index.scales.sig ?? 10000);
   return { point, lo: point * Math.exp(q[0] * sigma), hi: point * Math.exp(q[1] * sigma) };

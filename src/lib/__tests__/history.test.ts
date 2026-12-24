@@ -8,14 +8,15 @@ const BUCKET = { bucket: "0100", zips: { "01001": { msp: [300000] }, "01002": { 
 
 const json = (body: unknown, ok = true) =>
   Promise.resolve({ ok, json: () => Promise.resolve(body) } as Response);
+const lookup = (url: string) =>
+  url.endsWith("index.json") ? json(INDEX) : url.endsWith("0100.json") ? json(BUCKET) : json(null, false);
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let history: typeof import("../history");
 
 beforeEach(async () => {
   vi.resetModules();
-  fetchMock = vi.fn((url: string) =>
-    url.endsWith("index.json") ? json(INDEX) : url.endsWith("0100.json") ? json(BUCKET) : json(null, false));
+  fetchMock = vi.fn(lookup);
   vi.stubGlobal("fetch", fetchMock);
   history = await import("../history");
 });
@@ -44,30 +45,21 @@ describe("loadHistory", () => {
     expect(await old).toBeNull();
     expect(urls()).toHaveLength(1);
   });
-  it("keeps the leading zero when picking the bucket", async () => {
-    const r = await history.loadHistory("01001");
-    expect(r?.series.msp).toEqual([300000]);
-    expect(urls().some((u) => u.endsWith("history/0100.json"))).toBe(true);
-  });
-
-  it("serves a neighbour from the bucket already fetched", async () => {
-    await history.loadHistory("01001");
-    await history.loadHistory("01002");
-    expect(urls().filter((u) => u.endsWith("0100.json"))).toHaveLength(1);
-  });
-
-  it("retries the index after a failed fetch instead of caching the failure", async () => {
-    fetchMock.mockImplementationOnce(() => json(null, false));
-    expect(await history.loadHistory("01001")).toBeNull();
+  it("keeps the leading zero and serves a neighbour from the cached bucket", async () => {
     expect((await history.loadHistory("01001"))?.series.msp).toEqual([300000]);
+    expect(urls().some(u => u.endsWith("history/0100.json"))).toBe(true);
+    await history.loadHistory("01002");
+    expect(urls().filter(u => u.endsWith("0100.json"))).toHaveLength(1);
   });
 
-  it("retries a bucket after a failed fetch", async () => {
-    fetchMock.mockImplementation((url: string) =>
-      url.endsWith("index.json") ? json(INDEX) : json(null, false));
+  it.each(["index.json", "0100.json"])("retries %s after a failed fetch", async (file) => {
+    let failed = false;
+    fetchMock.mockImplementation((url: string) => {
+      if (failed || !url.endsWith(file)) return lookup(url);
+      failed = true;
+      return json(null, false);
+    });
     expect(await history.loadHistory("01001")).toBeNull();
-    fetchMock.mockImplementation((url: string) =>
-      url.endsWith("index.json") ? json(INDEX) : json(BUCKET));
     expect((await history.loadHistory("01001"))?.series.msp).toEqual([300000]);
   });
 });

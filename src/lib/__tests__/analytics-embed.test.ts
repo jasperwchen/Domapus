@@ -9,10 +9,8 @@ describe("track", () => {
     track("metric_change", { metric: "zhvi" });
     track("zip_select", { state: "CO", method: "map" });
     const last = window.dataLayer.at(-1) as Record<string, unknown>;
-    expect(last.event).toBe("zip_select");
-    expect(last.state).toBe("CO");
+    expect(last).toMatchObject({ event: "zip_select", state: "CO", metric: undefined });
     expect("metric" in last).toBe(true);
-    expect(last.metric).toBeUndefined();
   });
 
   it("sends a trackOnce event once per page load", () => {
@@ -23,11 +21,9 @@ describe("track", () => {
 });
 
 describe("embed", () => {
-  it("recognises only embed=1", () => {
-    expect(isEmbed("?embed=1&metric=zhvi")).toBe(true);
-    expect(isEmbed("?embed=0")).toBe(false);
-    expect(isEmbed("")).toBe(false);
-  });
+  it.each([["?embed=1&metric=zhvi", true], ["?embed=0", false], ["", false]])(
+    "recognises only embed=1 (%s)", (search, expected) => expect(isEmbed(search)).toBe(expected),
+  );
 
   it("drops the ZIP, sets embed=1 and escapes ampersands", () => {
     const code = embedCode("https://x.github.io/Domapus/?metric=zhvi&zip=80202&lat=39.7", "/Domapus/");

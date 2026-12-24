@@ -1,4 +1,4 @@
-import type { SnapshotHeader, SnapshotPackHeader } from "@/lib/snapshot";
+import type { transposeSnapshot } from "@/lib/snapshot";
 
 export interface WorkerMessage {
   id: string;
@@ -11,13 +11,8 @@ export interface LoadSnapshotRequest {
   timeout: number;
 }
 
-export interface SnapshotReadyResponse {
-  /** Dicts, scales, breaks and the ZIP list. Small, structured-cloned. */
-  header: SnapshotHeader | SnapshotPackHeader;
-  /** One Int32Array buffer per column, TRANSFERRED — zero copies. */
-  buffers: Record<string, ArrayBuffer>;
-  bytes: number;
-}
+// The decoder returns the small header and one transferable buffer per column.
+export type SnapshotReadyResponse = ReturnType<typeof transposeSnapshot> & { bytes: number };
 
 export interface ProgressData {
   phase: string;

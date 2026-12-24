@@ -28,20 +28,17 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
 
     if (!isSnapshotPayload(payload)) throw new Error("Invalid data format: expected a domapus-snapshot envelope");
 
-    const { header, buffers } = transposeSnapshot(payload, (j) => {
-      if (j % 8 === 0) {
-        self.postMessage({
-          type: "PROGRESS", id,
-          data: { phase: "Building columns...", processed: j, total: payload.f.length },
-        });
-      }
+    const columns = transposeSnapshot(payload, (j) => {
+      if (j % 8 === 0) self.postMessage({
+        type: "PROGRESS", id,
+        data: { phase: "Building columns...", processed: j, total: payload.f.length },
+      });
     });
 
-    (self as unknown as {
-      postMessage(message: unknown, transfer: Transferable[]): void;
-    }).postMessage(
-      { type: "SNAPSHOT_READY", id, data: { header, buffers, bytes: buffer.byteLength } },
-      Object.values(buffers),
+    // Worker postMessage transfers ownership of the typed buffers without copying them.
+    (self as unknown as Pick<Worker, "postMessage">).postMessage(
+      { type: "SNAPSHOT_READY", id, data: { ...columns, bytes: buffer.byteLength } },
+      Object.values(columns.buffers),
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Unknown error";

@@ -1,14 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, lazy, Suspense, type CSSProperties } from 'react';
 import { Toaster } from "@/components/ui/toaster";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { Provider as TooltipProvider } from "@radix-ui/react-tooltip";
 import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import { MapPresence } from "@/lib/map-presence";
 import NotFound from "./pages/NotFound";
 import { trackError } from './lib/analytics';
 import { routerBasename } from './lib/router-basename';
 
-// Lazy: the methodology page is a reference document, not part of the map's
-// critical path, and it should not sit in the bundle every visitor downloads.
 const Methodology = lazy(() => import("./pages/Methodology"));
 const Index = lazy(() => import("./pages/Index"));
 
@@ -16,19 +14,13 @@ const basename = routerBasename(import.meta.env.BASE_URL);
 
 const App = () => {
   useEffect(() => {
-    const handleGlobalError = (event: ErrorEvent) => {
-      trackError("javascript_crash", event.message);
-    };
+    const handleGlobalError = (event: ErrorEvent) => trackError("javascript_crash", event.message);
 
     const handlePromiseError = (event: PromiseRejectionEvent) => {
       const reason = event.reason;
-      if (
-        reason?.name === 'AbortError' ||
-        (typeof reason?.message === 'string' &&
-          (reason.message.includes('signal is aborted') ||
-           reason.message.includes('Request superseded') ||
-           reason.message.includes('user aborted')))
-      ) {
+      const aborted = ['signal is aborted', 'Request superseded', 'user aborted'];
+      if (reason?.name === 'AbortError' ||
+          (typeof reason?.message === 'string' && aborted.some(text => reason.message.includes(text)))) {
         event.preventDefault();
         return;
       }
@@ -57,19 +49,14 @@ const App = () => {
 
 const loading = <div className="h-screen w-screen flex items-center justify-center bg-background"><div className="animate-pulse text-muted-foreground">Loading...</div></div>;
 
-// Hidden, not unmounted, at the same size so MapLibre does not resize. Visibility alone leaked:
-// MapLibre's CSS sets the open attribution box back to visible, and its controls back to
-// pointer-events auto. Opacity, the stacking order and `inert` cannot be undone by a child.
+// Keep map size and prevent descendants from overriding visibility or pointer events.
 const HIDDEN: CSSProperties = { position: "fixed", inset: 0, zIndex: -1, opacity: 0, visibility: "hidden" };
 
-/** Once the map has been shown it stays mounted behind the other pages, so coming back from
- *  methodology does not repeat the startup (ZIP table, worker, map and tiles). A visitor who
- *  lands on methodology never mounts it. Its own Suspense keeps a loading page from hiding it. */
+// Retain the map after its first visit. A direct methodology entry never mounts it.
 function Pages() {
   const onMap = useLocation().pathname === "/";
   const [alive, setAlive] = useState(onMap);
   if (onMap && !alive) setAlive(true);
-  const index = useMemo(() => <Index />, []);
   const presence = useMemo(() => ({ alive, visible: onMap }), [alive, onMap]);
   // A property, not a prop: React 18 does not know the attribute.
   const wrapper = useRef<HTMLDivElement>(null);
@@ -79,7 +66,7 @@ function Pages() {
     <MapPresence.Provider value={presence}>
       {alive && (
         <div ref={wrapper} style={onMap ? undefined : HIDDEN} aria-hidden={onMap ? undefined : true}>
-          <Suspense fallback={loading}>{index}</Suspense>
+          <Suspense fallback={loading}><Index /></Suspense>
         </div>
       )}
       {!onMap && (

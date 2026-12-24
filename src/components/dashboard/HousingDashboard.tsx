@@ -1,21 +1,17 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef, useReducer } from "react";
 import type * as maplibregl from "maplibre-gl";
 import { useSnapshotPacks } from "@/hooks/useSnapshotPacks";
 import { ZipData } from "./map/types";
 import { MapExport } from "@/components/MapExport";
-import {
-  PaintTableSource,
-  ViewportClassSource,
-  visibleZipRows,
-  type ClassSource,
-} from "@/lib/class-source";
+import { PaintTableSource, ViewportClassSource, visibleZipRows, type ClassSource } from "@/lib/class-source";
 import { CHOROPLETH_COLORS } from "@/lib/choropleth";
 import { boot, bootManifest, fetchManifest, fetchPaint, prefetchPaints, outlierCount, type Manifest } from "@/lib/manifest";
 import { PaintTable } from "@/lib/paint-table";
+import { useLatest } from "@/hooks/use-latest";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { toast } from "@/hooks/use-toast";
 import { TopBar } from "./TopBar";
-import { MapLibreMap } from "./MapLibreMap";
+import { MapLibreMap, type MetroHighlight } from "./MapLibreMap";
 import { Legend } from "./Legend";
 import { Sidebar } from "./Sidebar";
 import { MetricType } from "./MetricSelector";
@@ -25,7 +21,6 @@ import { PAINTED_METRICS } from "@/lib/metrics";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 import { beginMetricSwitch } from "@/lib/perf";
 import { buildMetroIndex, metroBounds } from "@/lib/metros";
-import type { MetroHighlight } from "./MapLibreMap";
 import { track, trackOnce } from "@/lib/analytics";
 import { EmbedCredit } from "./Embed";
 import { isEmbed } from "@/lib/embed";
@@ -33,14 +28,49 @@ import { useMapPresence } from "@/lib/map-presence";
 
 function readUrlParams(search: string) {
   const params = new URLSearchParams(search);
+  const rawMetric = params.get("metric");
+  const validMetric = rawMetric !== null && Object.prototype.hasOwnProperty.call(PAINTED_METRICS, rawMetric);
   return {
-    zip: params.get('zip') || undefined,
-    // Unvalidated, a real but unpainted metric labelled the ZHVI fallback table with its name.
-    metric: Object.prototype.hasOwnProperty.call(PAINTED_METRICS, params.get('metric') ?? '')
-      ? params.get('metric')!
-      : undefined,
+    zip: params.get("zip") || undefined,
+    // A metric outside the painted registry must not label the fallback paint table.
+    metric: validMetric ? rawMetric as MetricType : undefined,
+    invalidMetric: rawMetric !== null && !validMetric,
     ...parseView(params),
   };
+}
+
+interface PanelState {
+  selectedZip: ZipData | null;
+  sheetZip: ZipData | null;
+  mode: "detail" | "compare";
+  compareZip: ZipData | null;
+  searchZip: string;
+  searchTrigger: number;
+  sidebarOpen: boolean;
+}
+
+const closedPanel = { selectedZip: null, sheetZip: null, sidebarOpen: false };
+const detailMode = { mode: "detail" as const, compareZip: null };
+const initialPanel: PanelState = { ...closedPanel, ...detailMode, searchZip: "", searchTrigger: 0 };
+
+type PanelUpdate = Partial<PanelState> & { flyTo?: boolean; keepSheet?: boolean };
+function panelReducer(state: PanelState, { flyTo, keepSheet, ...updates }: PanelUpdate): PanelState {
+  if (flyTo) updates.searchTrigger = state.searchTrigger + 1;
+  if (keepSheet) updates.sheetZip = state.sheetZip;
+  // A closed sheet's initial exit callback must not cause another render.
+  if (Object.keys(updates).every(key => {
+    const field = key as keyof PanelState;
+    return state[field] === updates[field];
+  })) return state;
+  return { ...state, ...updates };
+}
+
+function trackSelection(zip: ZipData, method: "map" | "search" | "link") {
+  track("zip_select", { state: zip.state ?? undefined, metro: zip.metro ?? undefined, method });
+}
+
+function selectedPanel(zip: ZipData): PanelUpdate {
+  return { selectedZip: zip, sheetZip: zip, sidebarOpen: true };
 }
 
 export function HousingDashboard() {
@@ -54,18 +84,11 @@ export function HousingDashboard() {
   const navigationView = useMemo(() => navigation === initialNavigation.current
     ? undefined : parseView(new URLSearchParams(navigation.search)), [navigation]);
 
-  const initialMetric = (initialUrlState.metric as MetricType) || "zhvi";
+  const initialMetric = initialUrlState.metric ?? "zhvi";
   const [selectedMetric, setSelectedMetric] = useState(initialMetric);
-  const [selectedZip, setSelectedZip] = useState<ZipData | null>(null);
-  // Sheet body lags selectedZip by one close animation so the slide-down is not empty.
-  const [sheetZip, setSheetZip] = useState<ZipData | null>(null);
-  // Compare mode lives here, not in `Sidebar`: a map click in compare mode must set the
-  // comparison ZIP rather than replace the primary one, and closing the panel must reset it.
-  const [mode, setMode] = useState<"detail" | "compare">("detail");
-  const [compareZip, setCompareZip] = useState<ZipData | null>(null);
-  const [searchZip, setSearchZip] = useState<string>("");
-  const [searchTrigger, setSearchTrigger] = useState<number>(0);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [panel, updatePanel] = useReducer(panelReducer, initialPanel);
+  const { selectedZip, sheetZip, mode, compareZip, searchZip, searchTrigger, sidebarOpen } = panel;
+  const setCompareZip = useCallback((compareZip: ZipData | null) => updatePanel({ compareZip }), []);
   const [isExportMode, setIsExportMode] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [detailsStarted, setDetailsStarted] = useState(false);
@@ -74,15 +97,15 @@ export function HousingDashboard() {
   const [showLisa, setShowLisa] = useState(false);
   const [metroHighlight, setMetroHighlight] = useState<MetroHighlight | null>(null);
 
-  // Two independent artifacts, and the whole point is that they arrive
-  // independently. The paint table colours the map; the snapshot backs hover,
-  // search, the sidebar and export. Painting can begin before any pack arrives.
+  // Painting must begin independently of the snapshot packs.
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [paint, setPaint] = useState<PaintTable | null>(null);
   const [visibleRows, setVisibleRows] = useState<Int32Array | null>(null);
 
-  const lastBoundsRef = useRef<maplibregl.LngLatBounds | null>(null);
-  const lastLoadedRef = useRef<(() => readonly string[]) | null>(null);
+  const lastMove = useRef<{
+    bounds: maplibregl.LngLatBounds;
+    loaded: () => readonly string[];
+  } | null>(null);
   const initialLoadRef = useRef(false);
   const hasUserInteractedRef = useRef(false);
 
@@ -118,25 +141,16 @@ export function HousingDashboard() {
   useEffect(() => {
     initialLoadRef.current = false;
     hasUserInteractedRef.current = false;
-    setSelectedMetric((navigationState.metric as MetricType) || "zhvi");
-    setMode("detail");
-    setCompareZip(null);
-    const raw = new URLSearchParams(navigation.search).get("metric");
-    if (raw != null && !Object.prototype.hasOwnProperty.call(PAINTED_METRICS, raw)) {
-      setUrlState({ metric: "zhvi" });
-    }
-  }, [navigation, navigationState, setUrlState]);
+    setSelectedMetric(navigationState.metric ?? "zhvi");
+    updatePanel(detailMode);
+    if (navigationState.invalidMetric) setUrlState({ metric: "zhvi" });
+  }, [navigationState, setUrlState]);
 
-  // --- The paint path: manifest + one 100,000-byte table ---------------------
-  // The manifest in use, and the metric the table on the map belongs to.
-  const manifestRef = useRef<Manifest | null>(null);
-  const paintedMetricRef = useRef<MetricType | null>(null);
+  const installed = useRef<{ manifest: Manifest; metric: MetricType } | null>(null);
 
   useEffect(() => {
     let alive = true;
 
-    // Refuses to paint rather than painting a lie: a wrong byteLength or a class count the
-    // ramp cannot render means the legend and the map would disagree about a colour.
     const build = (buf: ArrayBuffer, mf: Manifest) =>
       PaintTable.from(buf, selectedMetric, mf.classes, CHOROPLETH_COLORS.length);
 
@@ -146,10 +160,10 @@ export function HousingDashboard() {
       try {
         try {
           // index.html started both fetches in one tick before the bundle parsed.
-          const booting = manifestRef.current ? null : boot();
-          mf = manifestRef.current ??
+          const booting = installed.current ? null : boot();
+          mf = installed.current?.manifest ??
             (await (bootManifest() ?? booting?.then(result => result?.manifest))) ?? (await fetchManifest());
-          if (alive && !manifestRef.current) setManifest(mf);
+          if (alive && !installed.current) setManifest(mf);
           const booted = selectedMetric === initialMetric ? await booting : null;
           const buf =
             booted && booted.metric === selectedMetric
@@ -157,8 +171,7 @@ export function HousingDashboard() {
               : await fetchPaint(mf, selectedMetric);
           table = build(buf, mf);
         } catch (stale) {
-          // Each release deletes the previous paint files. A manifest cached for Pages'
-          // 10 minutes, or held by a tab left open across a release, names deleted files.
+          // A cached manifest can name paint files deleted by a new release.
           console.warn("[HousingDashboard] paint table failed, refetching the manifest:", stale);
           mf = await fetchManifest(true);
           table = build(await fetchPaint(mf, selectedMetric), mf);
@@ -166,9 +179,9 @@ export function HousingDashboard() {
       } catch (err) {
         console.error("[HousingDashboard] paint table failed:", err);
         if (!alive) return;
-        const previous = paintedMetricRef.current;
+        const previous = installed.current?.metric;
         if (previous && previous !== selectedMetric) {
-          // Keeping the old table under the new name painted one metric with another's legend.
+          // Roll back the label with the paint table.
           toast({
             title: `Could not load ${PAINTED_METRICS[selectedMetric]?.label ?? selectedMetric}`,
             description: "The map is back on the previous metric. Try again in a moment.",
@@ -185,8 +198,7 @@ export function HousingDashboard() {
         return;
       }
       if (!alive) return;
-      manifestRef.current = mf;
-      paintedMetricRef.current = selectedMetric;
+      installed.current = { manifest: mf, metric: selectedMetric };
       setManifest(current => current &&
         current.release_id === mf.release_id && current.generated_utc === mf.generated_utc ? current : mf);
       setPaint(table);
@@ -198,30 +210,21 @@ export function HousingDashboard() {
   const release = manifest?.release_id ?? manifest?.generated_utc;
   useEffect(() => {
     initialLoadRef.current = false;
-    setSelectedZip(null);
-    setSheetZip(null);
-    setCompareZip(null);
-    setSidebarOpen(false);
+    updatePanel({ ...closedPanel, compareZip: null });
     setMetroHighlight(null);
   }, [release]);
 
-  // A map click in compare mode means "compare against this one", not "switch to
-  // this one". The URL keeps naming the primary ZIP: it is what the panel is
-  // about, and a shared link should reopen on it.
+  // In compare mode the URL and outline still name the primary ZIP.
   const handleZipSelect = useCallback((zip: ZipData, method: "map" | "search" = "map") => {
     initialLoadRef.current = true;
     hasUserInteractedRef.current = true;
-    setSidebarOpen(true);
-    if (mode === "compare" && zip.zipCode !== selectedZip?.zipCode) {
-      setCompareZip(zip);
-      return;
-    }
-    if (zip.zipCode !== selectedZip?.zipCode) {
-      track("zip_select", { state: zip.state ?? undefined, metro: zip.metro ?? undefined, method });
-    }
-    setSelectedZip(zip);
-    setSheetZip(zip);
-    setUrlState({ zip: zip.zipCode, metric: selectedMetric });
+    const changed = zip.zipCode !== selectedZip?.zipCode;
+    const comparing = mode === "compare" && changed;
+    const choice = comparing ? { sidebarOpen: true, compareZip: zip } : selectedPanel(zip);
+    const search = method === "search" ? { searchZip: zip.zipCode, flyTo: true } : {};
+    if (!comparing && changed) trackSelection(zip, method);
+    updatePanel({ ...choice, ...search });
+    if (!comparing) setUrlState({ zip: zip.zipCode, metric: selectedMetric });
   }, [mode, selectedZip, selectedMetric, setUrlState]);
 
   const metroIndex = useMemo(() => (core ? buildMetroIndex(core) : null), [core]);
@@ -241,18 +244,13 @@ export function HousingDashboard() {
   const handleSearch = useCallback((zip: string) => {
     hasUserInteractedRef.current = true;
 
-    // Search selects like a map click, obeying the same compare-mode rule.
     const row = core?.get(zip);
     if (core) track("search", { search_type: "zip", found: !!row });
     if (row) {
-      setSearchZip(row.zipCode);
-      setSearchTrigger(prev => prev + 1);
       handleZipSelect(row, "search");
       return;
     }
 
-    // A miss was silent, which reads as a broken search box rather than as an
-    // answer. The two cases are different and the reader can act on both.
     toast(
       core
         ? {
@@ -267,28 +265,20 @@ export function HousingDashboard() {
     );
   }, [core, handleZipSelect]);
 
-  // Closing the panel ends compare mode. The next ZIP the user clicks opens on
-  // its details, which is what closing a panel means everywhere else.
-  // selectedZip clears now (outline/URL); sheetZip clears after the mobile close animation.
+  // Clear outline and URL now, keeping sheet contents until its close animation ends.
   const handleSidebarClose = useCallback(() => {
     initialLoadRef.current = true;
-    setSidebarOpen(false);
-    setSelectedZip(null);
-    setSearchZip("");
-    setMode("detail");
-    setCompareZip(null);
+    updatePanel({ ...closedPanel, ...detailMode, searchZip: "", keepSheet: isMobile });
     setUrlState({ zip: undefined });
-    if (!isMobile) setSheetZip(null);
   }, [setUrlState, isMobile]);
 
   const handleSheetExited = useCallback(() => {
-    setSheetZip(null);
+    updatePanel({ sheetZip: null });
   }, []);
 
   const handleModeChange = useCallback((next: "detail" | "compare") => {
-    setMode(next);
-    if (next === "detail") setCompareZip(null);
-    else track("compare_open");
+    updatePanel(next === "detail" ? detailMode : { mode: next });
+    if (next === "compare") track("compare_open");
   }, []);
 
   const handleMetricChange = useCallback((metric: MetricType) => {
@@ -301,9 +291,9 @@ export function HousingDashboard() {
     setUrlState({ metric, zip: selectedZip?.zipCode });
   }, [selectedZip, selectedMetric, setUrlState]);
 
-  const handleMetricMenuOpen = useCallback(() => {
-    if (manifestRef.current) prefetchPaints(manifestRef.current);
-  }, []);
+  const handleMetricMenuOpen = () => {
+    if (installed.current) prefetchPaints(installed.current.manifest);
+  };
 
   const handleAutoScaleChange = useCallback((enabled: boolean) => {
     startDetails();
@@ -311,34 +301,22 @@ export function HousingDashboard() {
     track("auto_scale_toggle", { enabled });
   }, [startDetails]);
 
-  const autoScaleRef = useRef(autoScale);
-  useEffect(() => { autoScaleRef.current = autoScale; }, [autoScale]);
+  const autoScaleRef = useLatest(autoScale);
 
   // A navigation may arrive before the snapshot. Restore its ZIP once details exist.
   useEffect(() => {
+    if (initialLoadRef.current || !core) return;
+    initialLoadRef.current = true;
     const initialZip = navigationState.zip;
-    if (!initialLoadRef.current && core) {
-      initialLoadRef.current = true;
-      const row = initialZip && /^\d{1,5}$/.test(initialZip) ? core.get(initialZip) : null;
-      if (row) {
-        track("zip_select", { state: row.state ?? undefined, metro: row.metro ?? undefined, method: "link" });
-        setSelectedZip(row);
-        setSheetZip(row);
-        setSidebarOpen(true);
-        if (navigationState.lat === undefined && navigationState.zoom === undefined) {
-          setSearchZip(row.zipCode);
-          setSearchTrigger(prev => prev + 1);
-        } else {
-          setSearchZip("");
-        }
-        setUrlState({ zip: row.zipCode });
-      } else {
-        setSelectedZip(null);
-        setSheetZip(null);
-        setSidebarOpen(false);
-        setSearchZip("");
-        if (initialZip) setUrlState({ zip: undefined });
-      }
+    const row = initialZip && /^\d{1,5}$/.test(initialZip) ? core.get(initialZip) : null;
+    if (row) {
+      trackSelection(row, "link");
+      const flyTo = navigationState.lat === undefined && navigationState.zoom === undefined;
+      updatePanel({ ...selectedPanel(row), searchZip: flyTo ? row.zipCode : "", flyTo });
+      setUrlState({ zip: row.zipCode });
+    } else {
+      updatePanel({ ...closedPanel, searchZip: "" });
+      if (initialZip) setUrlState({ zip: undefined });
     }
   }, [core, navigationState, setUrlState]);
 
@@ -346,13 +324,9 @@ export function HousingDashboard() {
   const recomputeVisible = useCallback((
     loaded: () => readonly string[], bounds: maplibregl.LngLatBounds | null,
   ) => {
-    if (!autoScaleRef.current || !core || !bounds) {
-      setVisibleRows(null);
-      return;
-    }
     // `loaded()` queries every loaded tile, so only the auto-scale path calls it.
-    setVisibleRows(visibleZipRows(loaded(), core, bounds));
-  }, [core]);
+    setVisibleRows(autoScaleRef.current && core && bounds ? visibleZipRows(loaded(), core, bounds) : null);
+  }, [core, autoScaleRef]);
 
   const handleMapMove = useCallback((
     loaded: () => readonly string[],
@@ -360,8 +334,7 @@ export function HousingDashboard() {
     view?: { lat: number; lng: number; zoom: number },
     reset?: boolean,
   ) => {
-    lastBoundsRef.current = bounds;
-    lastLoadedRef.current = loaded;
+    lastMove.current = { bounds, loaded };
     recomputeVisible(loaded, bounds);
 
     // Through the same debounced writer, so a pending write cannot put the old view back.
@@ -386,24 +359,18 @@ export function HousingDashboard() {
   }, []);
 
   const refreshVisible = useCallback(() => {
-    if (!autoScaleRef.current) return;
-    const loaded = lastLoadedRef.current;
-    const bounds = lastBoundsRef.current;
-    if (loaded && bounds) recomputeVisible(loaded, bounds);
-  }, [recomputeVisible]);
+    if (autoScaleRef.current && lastMove.current) {
+      recomputeVisible(lastMove.current.loaded, lastMove.current.bounds);
+    }
+  }, [recomputeVisible, autoScaleRef]);
 
   // Toggling on re-reads the last move's tiles and bounds instead of waiting for a pan.
   useEffect(() => {
-    if (!autoScale) {
-      setVisibleRows(null);
-      return;
-    }
-    refreshVisible();
+    if (autoScale) refreshVisible();
+    else setVisibleRows(null);
   }, [autoScale, selectedMetric, refreshVisible]);
 
-  // EXACTLY ONE class authority is live at a time. Constructing a source bumps
-  // its epoch; the painter sees a new epoch and rewrites the full ZIP set, so the
-  // two modes can never overlap or leave stale colours behind.
+  // A new class source bumps its epoch and repaints every ZIP, so the two modes cannot overlap.
   const nationalSource = useMemo(() => {
     // Keep existing colors and hide legend values until the requested table arrives.
     if (!paint || paint.metric !== selectedMetric) return null;
@@ -418,16 +385,13 @@ export function HousingDashboard() {
     return nationalSource;
   }, [nationalSource, paint, manifest, store, selectedMetric, autoScale, visibleRows]);
 
-  // Only a failure of BOTH paths is fatal. A dead snapshot with a live paint
-  // table still shows the map.
   if (loadError && !paint) {
     return (
       <div className="w-full h-screen-safe bg-dashboard-bg flex items-center justify-center">
         <div className="bg-card p-8 rounded-lg shadow-lg max-w-md text-center">
           <h2 className="text-xl font-bold text-foreground mb-2">Unable to Load Data</h2>
           <p className="text-muted-foreground mb-4">{loadError}</p>
-          <button
-            onClick={() => window.location.reload()}
+          <button onClick={() => window.location.reload()}
             className="px-4 py-2 bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors"
           >
             Try Again
@@ -437,12 +401,22 @@ export function HousingDashboard() {
     );
   }
 
+  const classing = manifest?.classing?.[selectedMetric] ?? null;
+  const totalOutliers = outlierCount(manifest);
+  const zillow = selectedMetric.startsWith("zhvi");
+  const source = zillow ? "Zillow" : "Redfin";
+  const { lng, lat, zoom } = initialUrlState;
+  const sidebar = (
+    <Sidebar isOpen={sidebarOpen || (isMobile && !!sheetZip)} zipData={isMobile ? sheetZip : selectedZip}
+      store={store} onClose={handleSidebarClose} selectedMetric={selectedMetric}
+      mode={mode} onModeChange={handleModeChange} compareZip={compareZip}
+      onCompareZipChange={setCompareZip} />
+  );
+
   return (
     <div className="w-full h-screen-safe bg-dashboard-bg overflow-hidden flex flex-col">
-      <a
-        href="#main-map"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-[9999] focus:bg-primary focus:text-primary-foreground focus:px-4 focus:py-2 focus:rounded-md"
-      >
+      <a href="#main-map"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-[9999] focus:bg-primary focus:text-primary-foreground focus:px-4 focus:py-2 focus:rounded-md">
         Skip to map
       </a>
 
@@ -459,24 +433,21 @@ export function HousingDashboard() {
         onSearchSubmit={startDetails}
         metros={metroIndex?.names}
         onMetroSearch={handleMetroSearch}
-        // Sheet open still needs metric + search; only export owns the screen.
         hideMobileControls={isMobile && isExportMode}
       >
         <MapExport
           store={complete ? store : null}
           onOpen={startDetails}
           selectedMetric={selectedMetric}
-          // Published national breaks, not the viewport cut, so exports are comparable.
-          breaks={manifest?.classing?.[selectedMetric]?.breaks ?? null}
-          classing={manifest?.classing?.[selectedMetric] ?? null}
+          // Exports use the national breaks for comparability.
+          breaks={classing?.breaks ?? null} classing={classing}
           onExportModeChange={setIsExportMode}
         />
       </TopBar>}
       {manifest && !embed && (
         <details className="xl:hidden bg-dashboard-panel px-3 py-1 text-xs border-b">
           <summary className="cursor-pointer">
-            {selectedMetric.startsWith("zhvi") ? "Zillow" : "Redfin"}: {formatPeriod(
-              selectedMetric.startsWith("zhvi") ? manifest.zhvi.period_end : manifest.redfin.period_end)}
+            {source}: {formatPeriod(zillow ? manifest.zhvi.period_end : manifest.redfin.period_end)}
           </summary>
           <p>Zillow monthly index: {formatPeriod(manifest.zhvi.period_end)}.</p>
           <p>Redfin window: {formatRedfinWindow(manifest.redfin.period_end)}.</p>
@@ -490,74 +461,29 @@ export function HousingDashboard() {
         </div>
       )}
       <div className="flex flex-1 relative min-h-[400px] overflow-hidden">
-        {isMobile && (
-          <MobileBottomSheet
-            isOpen={sidebarOpen}
-            onClose={handleSidebarClose}
-            onExited={handleSheetExited}
-            // Picking the second ZIP by tapping the map needs the map in view.
-            peek={mode === "compare" && !compareZip}
-          >
-            <Sidebar
-              isOpen={sidebarOpen || !!sheetZip}
-              zipData={sheetZip}
-              store={store}
-              onClose={handleSidebarClose}
-              selectedMetric={selectedMetric}
-              mode={mode}
-              onModeChange={handleModeChange}
-              compareZip={compareZip}
-              onCompareZipChange={setCompareZip}
-            />
+        {isMobile ? (
+          <MobileBottomSheet isOpen={sidebarOpen} onClose={handleSidebarClose} onExited={handleSheetExited}
+            peek={mode === "compare" && !compareZip}>
+            {sidebar}
           </MobileBottomSheet>
-        )}
-
-        {!isMobile && (
-          <div className="flex absolute top-0 bottom-0 left-0 z-20 flex-col">
-            <Sidebar
-              isOpen={sidebarOpen}
-              onClose={handleSidebarClose}
-              zipData={selectedZip}
-              store={store}
-              selectedMetric={selectedMetric}
-              mode={mode}
-              onModeChange={handleModeChange}
-              compareZip={compareZip}
-              onCompareZipChange={setCompareZip}
-            />
-          </div>
+        ) : (
+          <div className="flex absolute top-0 bottom-0 left-0 z-20 flex-col">{sidebar}</div>
         )}
         <div className="flex-1 relative">
           <div id="main-map" className="absolute inset-0 min-h-[400px]">
-            <MapLibreMap
-              selectedMetric={selectedMetric}
-              onZipSelect={handleZipSelect}
-              selectedZip={sidebarOpen ? selectedZip?.zipCode : undefined}
-              searchZip={searchZip}
-              searchTrigger={searchTrigger}
-              metroHighlight={metroHighlight}
-              store={store}
-              coreStore={core}
-              onFullColour={startDetails}
-              onMapClick={startDetails}
-              isLoading={isLoading}
-              loadingProgress={progress}
-              classSource={classSource}
-              onMapMove={handleMapMove}
-              onZipTilesLoaded={refreshVisible}
-              onUserInteraction={handleUserInteraction}
+            <MapLibreMap selectedMetric={selectedMetric} onZipSelect={handleZipSelect}
+              selectedZip={sidebarOpen ? selectedZip?.zipCode : undefined} searchZip={searchZip}
+              searchTrigger={searchTrigger} metroHighlight={metroHighlight} store={store} coreStore={core}
+              onFullColour={startDetails} onMapClick={startDetails} isLoading={isLoading}
+              loadingProgress={progress} classSource={classSource} onMapMove={handleMapMove}
+              onZipTilesLoaded={refreshVisible} onUserInteraction={handleUserInteraction}
               showLisa={showLisa}
-              initialCenter={initialUrlState.lng !== undefined && initialUrlState.lat !== undefined ? [initialUrlState.lng, initialUrlState.lat] : undefined}
-              initialZoom={initialUrlState.zoom}
-              navigationView={navigationView}
-            />
+              initialCenter={lng !== undefined && lat !== undefined ? [lng, lat] : undefined}
+              initialZoom={zoom} navigationView={navigationView} />
           </div>
           {embed && (
-            <EmbedCredit
-              label={PAINTED_METRICS[selectedMetric]?.label ?? selectedMetric}
-              source={selectedMetric.startsWith("zhvi") ? "Zillow" : "Redfin"}
-              bottom={isMobile}
-            />
+            <EmbedCredit label={PAINTED_METRICS[selectedMetric]?.label ?? selectedMetric} source={source}
+              bottom={isMobile} />
           )}
           {!isExportMode && (
             <div className={`absolute ${isMobile ? 'top-4 left-4' : 'bottom-4 right-4'} ${isMobile ? 'w-auto' : 'w-64'} z-[10] pointer-events-auto`}>
@@ -572,13 +498,9 @@ export function HousingDashboard() {
                   rankableShare: manifest.noise.rankable_zips / manifest.noise.reporting_zips,
                   impliedN: manifest.noise.rankable_n_implied,
                 } : null}
-                outliers={outlierCount(manifest) !== null
-                  ? { total: outlierCount(manifest)! }
-                  : null}
+                outliers={totalOutliers !== null ? { total: totalOutliers } : null}
                 // Counts describe the published breaks, so withhold them under auto-scale.
-                classCounts={
-                  autoScale ? null : manifest?.classing?.[selectedMetric]?.class_counts ?? null
-                }
+                classCounts={autoScale ? null : classing?.class_counts ?? null}
               />
             </div>
           )}

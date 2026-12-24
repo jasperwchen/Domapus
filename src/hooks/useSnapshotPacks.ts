@@ -15,7 +15,7 @@ interface LoadedSnapshot {
   complete: boolean;
 }
 
-type Update = (visible: boolean, started: boolean, switched: boolean, metric: string) => void;
+type Options = { visible: boolean; started: boolean; switched: boolean; metric: string };
 const PACK_NAMES = Object.keys(PACK_COLUMNS);
 
 export function useSnapshotPacks(
@@ -25,7 +25,7 @@ export function useSnapshotPacks(
   const [loadedCore, setLoadedCore] = useState<{ release: string; table: ZipTable } | null>(null);
   const [loaded, setLoaded] = useState<LoadedSnapshot | null>(null);
   const [detailsError, setDetailsError] = useState(false);
-  const update = useRef<Update>();
+  const update = useRef<(options: Options) => void>();
   const lastMetric = useRef(metric);
   const switched = useRef(false);
   const release = manifest?.release_id ?? manifest?.generated_utc;
@@ -34,35 +34,33 @@ export function useSnapshotPacks(
     if (!manifest) return;
     const source = manifest;
     const release = source.release_id ?? source.generated_utc;
-    let alive = true, shown = false, start = false, metricChanged = false;
-    let currentMetric = "";
-    let core: ZipTable | null = null;
+    let alive = true;
+    let options: Options = { visible: false, started: false, switched: false, metric: "" };
     let table: ZipTable | null = null;
     let published: ZipTable | null = null;
-    let complete = false, needsFallback = !source.release_id, fallingBack = false;
+    let fallbackState: "needed" | "started" | null = source.release_id ? null : "needed";
     const requested = new Set<string>();
-    const pending = new Map<string, { header: SnapshotPackHeader; buffers: SnapshotReadyResponse["buffers"] }>();
-    let merged = 0;
+    const pending: { header: SnapshotPackHeader; buffers: SnapshotReadyResponse["buffers"] }[] = [];
+    let remaining = PACK_NAMES.length;
     setDetailsError(false);
 
     function setCore(next: ZipTable) {
-      core = next;
       setHistoryRelease(source);
       setLoadedCore({ release, table: next });
     }
 
     function publish() {
-      if (!core || !table || table === published) return;
+      if (!table || table === published) return;
       if (!published) {
-        if (!complete && !table.hasMetricPack(currentMetric)) return;
+        if (remaining && !table.hasMetricPack(options.metric)) return;
         markOnce("data:storeReady");
       }
       published = table;
-      setLoaded({ release, store: table, complete });
+      setLoaded({ release, store: table, complete: remaining === 0 });
     }
 
     async function fallback() {
-      fallingBack = true;
+      fallbackState = "started";
       try {
         const { header, buffers } = await processData(
           { type: "LOAD_SNAPSHOT", data: { url: dataUrl(source.assets.snapshot) } },
@@ -76,7 +74,7 @@ export function useSnapshotPacks(
         }
         table = ZipTable.from(header, buffers);
         setCore(table);
-        complete = true;
+        remaining = 0;
         publish();
       } catch (error) {
         if (!alive) return;
@@ -91,7 +89,7 @@ export function useSnapshotPacks(
       try {
         const url = dataUrl(`releases/${source.release_id}/pack-${name}.json`);
         const { header, buffers } = await processData({ type: "LOAD_SNAPSHOT", data: { url } });
-        if (!alive || needsFallback) return;
+        if (!alive || fallbackState) return;
         const columns = PACK_COLUMNS[name];
         if (header.release_id !== source.release_id || header.f.length !== columns.length ||
           !columns.every(column => header.f.includes(column))) {
@@ -100,48 +98,45 @@ export function useSnapshotPacks(
         if (name === "core" && "z" in header) {
           table = ZipTable.from(header, buffers);
           setCore(table);
-          merged++;
+          remaining--;
         } else if (name !== "core" && !("z" in header)) {
-          pending.set(name, { header, buffers });
+          pending.push({ header, buffers });
         } else {
           throw new Error(`Snapshot pack ${name} has an invalid ZIP index`);
         }
         if (table) {
-          for (const pack of pending.values()) {
+          for (const pack of pending) {
             table = table.merge(pack.header, pack.buffers);
-            merged++;
+            remaining--;
           }
-          pending.clear();
+          pending.length = 0;
         }
-        complete = merged === PACK_NAMES.length;
         publish();
       } catch {
         if (!alive) return;
-        needsFallback = true;
-        pending.clear();
+        fallbackState ??= "needed";
+        pending.length = 0;
       }
       advance();
     }
 
     function advance() {
-      if (!shown || complete || !(start || metricChanged)) return;
-      if (needsFallback) {
-        if (!fallingBack) void fallback();
+      const { visible, started, switched, metric } = options;
+      if (!visible || !remaining || !(started || switched)) return;
+      if (fallbackState) {
+        if (fallbackState === "needed") void fallback();
         return;
       }
-      if (start) void request("core");
-      void request(currentMetric);
-      if (start && table?.hasMetricPack(currentMetric)) {
+      if (started) void request("core");
+      void request(metric);
+      if (started && table?.hasMetricPack(metric)) {
         publish();
         for (const name of PACK_NAMES) void request(name);
       }
     }
 
-    update.current = (visible, started, switched, metric) => {
-      shown = visible;
-      start = started;
-      metricChanged = switched;
-      currentMetric = metric;
+    update.current = next => {
+      options = next;
       advance();
     };
     return () => { alive = false; update.current = undefined; };
@@ -150,7 +145,7 @@ export function useSnapshotPacks(
   useEffect(() => {
     if (lastMetric.current !== metric) switched.current = true;
     lastMetric.current = metric;
-    update.current?.(visible, started, switched.current, metric);
+    update.current?.({ visible, started, switched: switched.current, metric });
   }, [manifest, attempt, metric, visible, started]);
 
   const current = loaded?.release === release ? loaded : null;

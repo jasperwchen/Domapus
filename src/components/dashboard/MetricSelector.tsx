@@ -3,9 +3,7 @@ import { PAINTED_METRICS, type MetricKey } from "@/lib/metrics";
 
 export type MetricType = MetricKey;
 
-// The painted 8 of 15 metrics. Spearman on the latest period collapses the 14 Redfin metrics
-// to ~5 axes (counts rho 0.91-0.99), so the rest would repeat the same map.
-// Key -> label for the painted metrics.
+// Correlated Redfin metrics (counts rho 0.91-0.99) would repeat the map.
 export const PAINTED_LABELS: Record<string, string> = Object.fromEntries(
   Object.entries(PAINTED_METRICS).map(([key, info]) => [key, info.label])
 );
@@ -17,18 +15,15 @@ interface MetricSelectorProps {
 }
 
 export function MetricSelector({ selectedMetric, onMetricChange, onOpen }: MetricSelectorProps) {
-  const handleMetricChange = (metric: string) => {
-    onMetricChange(metric as MetricType);
-  };
-
   return (
     <div className="flex items-center gap-1 min-w-0">
       <label className="text-xs font-medium text-dashboard-text-secondary whitespace-nowrap hidden 2xl:block">
         Metric:
       </label>
-      <Select value={selectedMetric} onValueChange={handleMetricChange} onOpenChange={(open) => {
-        if (open) onOpen?.();
-      }}>
+      <Select value={selectedMetric} onValueChange={metric => onMetricChange(metric as MetricType)}
+        onOpenChange={(open) => {
+          if (open) onOpen?.();
+        }}>
         <SelectTrigger
           // Full width on the mobile row; fixed in the desktop header, which is crowded.
           className="w-full md:w-36 lg:w-48 h-9 text-sm px-3 justify-between shrink-0"

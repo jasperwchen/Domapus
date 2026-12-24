@@ -1,22 +1,15 @@
-import * as React from "react"
+import { useSyncExternalStore } from "react"
 
 const MOBILE_BREAKPOINT = 768
+const snapshot = () => typeof window !== "undefined" && window.innerWidth < MOBILE_BREAKPOINT
+
+function subscribe(notify: () => void) {
+  const query = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`)
+  query.addEventListener("change", notify)
+  return () => query.removeEventListener("change", notify)
+}
 
 export function useIsMobile() {
-  // Read synchronously: starting false rendered a phone's first frame as the desktop layout.
-  const [isMobile, setIsMobile] = React.useState<boolean>(
-    () => typeof window !== "undefined" && window.innerWidth < MOBILE_BREAKPOINT
-  )
-
-  React.useEffect(() => {
-    const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`)
-    const onChange = () => {
-      setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    }
-    mql.addEventListener("change", onChange)
-    setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    return () => mql.removeEventListener("change", onChange)
-  }, [])
-
-  return isMobile
+  // Read synchronously to avoid painting the desktop layout on a phone first.
+  return useSyncExternalStore(subscribe, snapshot, () => false)
 }

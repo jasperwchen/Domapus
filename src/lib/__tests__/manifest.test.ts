@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boot, fetchPaint, type Manifest } from "../manifest";
 
 function manifest(file: string): Manifest {
@@ -15,14 +15,20 @@ function manifest(file: string): Manifest {
   };
 }
 
+const buffer = new ArrayBuffer(100_000);
+const body = (value: ArrayBuffer = buffer) => ({ ok: true, arrayBuffer: async () => value });
+const fetchMock = vi.fn();
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+});
 afterEach(() => vi.unstubAllGlobals());
 
 describe("fetchPaint", () => {
   it("shares in-flight and completed requests for the same file", async () => {
     const mf = manifest("paint/shared.u8");
-    const buffer = new ArrayBuffer(100_000);
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, arrayBuffer: async () => buffer });
-    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockResolvedValue(body());
 
     const first = fetchPaint(mf, "zhvi");
     expect(fetchPaint(mf, "zhvi")).toBe(first);
@@ -31,42 +37,31 @@ describe("fetchPaint", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it("retries a failed request for the same file", async () => {
-    const mf = manifest("paint/retry.u8");
-    const buffer = new ArrayBuffer(100_000);
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce({ ok: false, status: 404 })
-      .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => buffer });
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(fetchPaint(mf, "zhvi")).rejects.toThrow("paint/retry.u8 returned 404");
-    expect(await fetchPaint(mf, "zhvi")).toBe(buffer);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("refetches if the last response had a short body", async () => {
-    const mf = manifest("paint/short.u8");
-    const short = new ArrayBuffer(1);
-    const buffer = new ArrayBuffer(100_000);
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => short })
-      .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => buffer });
-    vi.stubGlobal("fetch", fetchMock);
-
-    expect(await fetchPaint(mf, "zhvi")).toBe(short);
+  const short = new ArrayBuffer(1);
+  it.each([
+    {
+      file: "paint/retry.u8", response: { ok: false, status: 404 },
+      check: (request: Promise<ArrayBuffer>) =>
+        expect(request).rejects.toThrow("paint/retry.u8 returned 404"),
+    },
+    {
+      file: "paint/short.u8", response: body(short),
+      check: (request: Promise<ArrayBuffer>) => expect(request).resolves.toBe(short),
+    },
+  ])("retries $file after a failed or short response", async ({ file, response, check }) => {
+    const mf = manifest(file);
+    fetchMock.mockResolvedValueOnce(response).mockResolvedValueOnce(body());
+    await check(fetchPaint(mf, "zhvi"));
     expect(await fetchPaint(mf, "zhvi")).toBe(buffer);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("reuses the boot paint buffer", async () => {
     const mf = manifest("paint/boot.u8");
-    const paint = new ArrayBuffer(100_000);
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-    vi.stubGlobal("__domapusBoot", Promise.resolve({ manifest: mf, paint, metric: "zhvi" }));
+    vi.stubGlobal("__domapusBoot", Promise.resolve({ manifest: mf, paint: buffer, metric: "zhvi" }));
 
     await boot();
-    expect(await fetchPaint(mf, "zhvi")).toBe(paint);
+    expect(await fetchPaint(mf, "zhvi")).toBe(buffer);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

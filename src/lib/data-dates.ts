@@ -1,4 +1,4 @@
-import { dataUrl } from "./data-url";
+import { cachedRequest, fetchData } from "./data-url";
 
 // last_updated.json, fetched once. Show `period_end` / `zhvi_period_end` (data freshness),
 // never `last_updated_utc` (when the cron ran).
@@ -11,30 +11,16 @@ export interface DataDates {
 
 const EMPTY: DataDates = { last_updated_utc: null, period_end: null, zhvi_period_end: null };
 
-let cached: Promise<DataDates> | null = null;
+const cached = new Map<string, Promise<DataDates>>();
 
 export function fetchDataDates(): Promise<DataDates> {
-  if (cached) return cached;
-
-  const url = dataUrl("last_updated.json");
-  cached = fetch(url)
-    .then((res) => {
-      if (!res.ok) throw new Error(`last_updated.json returned ${res.status}`);
-      return res.json();
-    })
-    .then((json) => ({
+  return cachedRequest(cached, "last_updated.json", () =>
+    fetchData("last_updated.json", response => response.json()).then(json => ({
       last_updated_utc: json.last_updated_utc ?? null,
       period_end: json.period_end ?? null,
       zhvi_period_end: json.zhvi_period_end ?? null,
-    }))
-    .catch((err) => {
-      // Reset so a later caller can retry, then degrade to "unknown" rather
-      // than blocking render on a metadata file.
-      cached = null;
-      throw err;
-    });
-
-  return cached;
+    })),
+  );
 }
 
 function parsePeriod(period: string | null | undefined): Date | null {
@@ -43,34 +29,22 @@ function parsePeriod(period: string | null | undefined): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-/**
- * "2026-05-31" -> "May 2026". Correct for ZHVI, which is a smoothed monthly
- * index. Do NOT use it for Redfin — see formatRedfinWindow.
- */
+function formatDate(period: string | null | undefined, options: Intl.DateTimeFormatOptions): string {
+  return parsePeriod(period)?.toLocaleDateString("en-US", options) ?? "N/A";
+}
+
+// ZHVI uses calendar months. Redfin uses the actual end of its three-month window (89-92 days).
 export function formatPeriod(period: string | null | undefined): string {
-  const parsed = parsePeriod(period);
-  if (!parsed) return "N/A";
-  return parsed.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  return formatDate(period, { month: "long", year: "numeric" });
 }
 
-/** "2026-05-31" -> "May 31, 2026". */
 export function formatPeriodDay(period: string | null | undefined): string {
-  const parsed = parsePeriod(period);
-  if (!parsed) return "N/A";
-  return parsed.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+  return formatDate(period, { year: "numeric", month: "long", day: "numeric" });
 }
 
-/**
- * "2026-07-31" -> "3 months ending Jul 31, 2026". Redfin rows are a rolling window of 89-92
- * days, so never "July 2026" and never "90 days".
- */
 export function formatRedfinWindow(period: string | null | undefined): string {
-  const parsed = parsePeriod(period);
-  if (!parsed) return "N/A";
-  const day = parsed.toLocaleDateString("en-US", {
-    year: "numeric", month: "short", day: "numeric",
-  });
-  return `3 months ending ${day}`;
+  const day = formatDate(period, { year: "numeric", month: "short", day: "numeric" });
+  return day === "N/A" ? day : `3 months ending ${day}`;
 }
 
 const DAY_MS = 86_400_000;

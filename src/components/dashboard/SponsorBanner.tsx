@@ -27,22 +27,13 @@ export function SponsorBanner({ onClose }: SponsorBannerProps) {
               </p>
             </div>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onClose}
-            className="h-6 w-6 p-0 flex-shrink-0"
-          >
+          <Button variant="ghost" size="sm" onClick={onClose} className="h-6 w-6 p-0 flex-shrink-0">
             <X className="h-4 w-4" />
           </Button>
         </div>
         
         <div className="mt-3 flex space-x-2">
-          <Button 
-            size="sm" 
-            asChild
-            className="bg-pink-600 hover:bg-pink-700 text-white"
-          >
+          <Button size="sm" asChild className="bg-pink-600 hover:bg-pink-700 text-white">
             <a 
               href="https://buymeacoffee.com/jasperc" 
               target="_blank" 
@@ -52,13 +43,7 @@ export function SponsorBanner({ onClose }: SponsorBannerProps) {
               Sponsor
             </a>
           </Button>
-          <Button 
-            variant="outline" 
-            size="sm" 
-            onClick={onClose}
-          >
-            Maybe later
-          </Button>
+          <Button variant="outline" size="sm" onClick={onClose}>Maybe later</Button>
         </div>
       </div>
     </div>

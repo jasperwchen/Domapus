@@ -27,14 +27,12 @@ const SEARCH_FLOOR = 180;
 /** Label sets in the order they give way: all, then GitHub icon only, then icons only. */
 const LABEL_STEPS = ["all", "some", "none"] as const;
 
-/** Picks the most labels that fit and writes it to `data-labels`, which the label
- *  classes read. Tries each step in one synchronous pass, so no step is ever painted. */
+// Fit labels in one synchronous pass to avoid painting intermediate layouts.
 function fitLabels(header: HTMLElement, actions: HTMLElement) {
   const search = header.querySelector<HTMLElement>("[data-top-bar-search]");
   for (const step of LABEL_STEPS) {
     header.dataset.labels = step;
-    // The actions are right-aligned, so overflow spills off the left edge, where
-    // scrollWidth does not count it.
+    // Right-aligned actions overflow left, outside scrollWidth.
     const first = actions.firstElementChild?.getBoundingClientRect().left ?? Infinity;
     const fits = first >= actions.getBoundingClientRect().left - 0.5
       && (!search || search.offsetWidth >= SEARCH_FLOOR);
@@ -49,14 +47,9 @@ function fitLabels(header: HTMLElement, actions: HTMLElement) {
 export function TopBarShell({
   center, actions, page = "map", onMap,
 }: {
-  /** Page-specific controls. Empty on the methodology page. */
   center?: React.ReactNode;
-  /** Page-specific actions, placed before the site-wide links. */
   actions?: React.ReactNode;
-  /** The map links out to the other pages. Every other page shows the same buttons
-   *  minus its own, so the way back to the map is always in the same place. */
   page?: "map" | "methodology" | "export";
-  /** Export sits over the live map, so its Map button closes it rather than reloading. */
   onMap?: () => void;
 }) {
   // Carry the query string so returning from methodology restores the map view.
@@ -71,9 +64,7 @@ export function TopBarShell({
     fitLabels(header, actions);
     // jsdom has no ResizeObserver.
     if (typeof ResizeObserver === "undefined") return;
-    // Refit a frame later: changing labels inside the callback resizes an observed
-    // element and trips the browser's ResizeObserver loop error. The search box is
-    // observed because it absorbs every other width change in the row.
+    // Refit a frame later to avoid ResizeObserver loop errors from label changes.
     let frame = 0;
     const ro = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
@@ -86,28 +77,15 @@ export function TopBarShell({
   }, []);
 
   return (
-    <header
-      ref={headerRef}
-      data-top-bar
-      className="group/bar flex items-center justify-between gap-3 px-3 sm:px-5 py-2 bg-dashboard-panel border-b border-dashboard-border h-14 sm:h-16"
-    >
+    <header ref={headerRef} data-top-bar
+      className="group/bar flex items-center justify-between gap-3 px-3 sm:px-5 py-2 bg-dashboard-panel border-b border-dashboard-border h-14 sm:h-16">
       <div className="flex items-center gap-3 lg:gap-5 min-w-0">
         {/* No query string: the logo is the reset, a full reload into the default view. */}
-        <a
-          href={BASE_PATH}
+        <a href={BASE_PATH}
           className="flex items-center gap-2 hover:opacity-80 transition-opacity min-w-0"
-          title="Reset the map"
-        >
-          <img
-            src={`${BASE_PATH}Logo.svg`}
-            alt="Domapus Logo"
-            width="40"
-            height="40"
-            className="w-8 h-8 sm:w-9 sm:h-9 flex-shrink-0"
-          />
-          {/* The wordmark stays at phone widths — the mobile row carries only the
-              logo and the icon links, so it fits. It truncates rather than
-              pushing those links off the edge if a narrower device disagrees. */}
+          title="Reset the map">
+          <img src={`${BASE_PATH}Logo.svg`} alt="Domapus Logo" width="40" height="40"
+            className="w-8 h-8 sm:w-9 sm:h-9 flex-shrink-0" />
           <div className="flex flex-col font-logo min-w-0">
             <h1 className="text-base font-bold text-dashboard-text-primary leading-tight truncate">
               Domapus
@@ -131,8 +109,7 @@ export function TopBarShell({
               <span className={LABEL_LAST}>Map</span>
             </Button>
           ) : (
-            // Client-side back to the map kept mounted behind this page; a full load when there
-            // is none, so index.html's boot fetches start alongside the bundle.
+            // A full load starts boot fetches when the map has never mounted.
             <IconLink {...(alive ? { to: `/${search}` } : { href: `${BASE_PATH}${search}` })} label="Map">
               <MapIcon className="h-4 w-4" />
             </IconLink>
@@ -169,13 +146,7 @@ export function TopBarShell({
 const LABEL_FIRST = "hidden md:group-data-[labels=all]/bar:inline";
 const LABEL_LAST = "hidden md:group-data-[labels=all]/bar:inline md:group-data-[labels=some]/bar:inline";
 
-/** Icon plus a label shown when there is room; `title` names it at every width.
- *  `first`: this label is the first to go when the row runs short.
- *
- *  `to`: client-side route, same tab.
- *  `href`: full page load to the map, so index.html's boot fetches run in parallel with the
- *  bundle (and `useHref` would drop the canonical trailing slash).
- *  `href` + `external`: leaves the site in a new tab, announced for screen readers. */
+// Full-load hrefs keep the canonical trailing slash; external links announce the new tab.
 type IconLinkProps = {
   label: string;
   className?: string;
@@ -191,23 +162,14 @@ function IconLink({ label, className, external = false, first = false, children,
       <span className={first ? LABEL_FIRST : LABEL_LAST}>{label}</span>
     </>
   );
+  const externalProps = external ? {
+    "aria-label": `${label} (opens in a new tab)`, target: "_blank", rel: "noopener noreferrer",
+  } : {};
   return (
     <Button variant="outline" size="sm" asChild className={className}>
-      {dest.to !== undefined ? (
-        <Link to={dest.to} title={label}>{inner}</Link>
-      ) : external ? (
-        <a
-          href={dest.href}
-          title={label}
-          aria-label={`${label} (opens in a new tab)`}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {inner}
-        </a>
-      ) : (
-        <a href={dest.href} title={label}>{inner}</a>
-      )}
+      {dest.to !== undefined
+        ? <Link to={dest.to} title={label}>{inner}</Link>
+        : <a href={dest.href} title={label} {...externalProps}>{inner}</a>}
     </Button>
   );
 }
@@ -226,16 +188,8 @@ interface TopBarProps {
 }
 
 export function TopBar({
-  selectedMetric,
-  onMetricChange,
-  onMetricMenuOpen,
-  onSearch,
-  onSearchSubmit,
-  metros,
-  onMetroSearch,
-  hideMobileControls = false,
-  children,
-  dates,
+  selectedMetric, onMetricChange, onMetricMenuOpen, onSearch, onSearchSubmit,
+  metros, onMetroSearch, hideMobileControls = false, children, dates,
 }: TopBarProps) {
   const isMobile = useIsMobile();
   const [fetchedDates, setDataDates] = useState<DataDates>(EMPTY_DATA_DATES);
@@ -269,26 +223,30 @@ export function TopBar({
     ? new Date(dataDates.last_updated_utc).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })
     : "unknown";
 
+  const metricSelector = (
+    <MetricSelector selectedMetric={selectedMetric} onMetricChange={onMetricChange}
+      onOpen={onMetricMenuOpen} />
+  );
+  const searchBox = (
+    <SearchBox onSearch={onSearch} onSearchSubmit={onSearchSubmit} metros={metros}
+      onMetroSearch={onMetroSearch} dropUp={isMobile} />
+  );
   return (
     <>
       <TopBarShell
-        center={!isMobile ? (
-          <MetricSelector selectedMetric={selectedMetric} onMetricChange={onMetricChange} onOpen={onMetricMenuOpen} />
-        ) : undefined}
+        center={!isMobile ? metricSelector : undefined}
         actions={
           <>
             {!isMobile && (
               // 296px shows the whole placeholder beside the Search button.
               <div data-top-bar-search className="w-full max-w-[296px] min-w-[104px] flex-shrink">
-                <SearchBox onSearch={onSearch} onSearchSubmit={onSearchSubmit} metros={metros} onMetroSearch={onMetroSearch} />
+                {searchBox}
               </div>
             )}
-            {/* The only date on screen until a ZIP is opened, so it stays down to xl, where it still leaves the search box its width. */}
             {!isMobile && (
               <div
                 className="items-center text-dashboard-text-secondary gap-2 flex-shrink-0 hidden xl:flex"
-                title={`${sourceLabel} data, ${periodPhrase}. Site last refreshed ${runDate}.`}
-              >
+                title={`${sourceLabel} data, ${periodPhrase}. Site last refreshed ${runDate}.`}>
                 <Calendar className="h-4 w-4 opacity-80" />
                 <div className="flex flex-col">
                   <span className="text-xs font-medium whitespace-nowrap">{periodLabel}</span>
@@ -308,17 +266,13 @@ export function TopBar({
         </div>
       )}
 
-      {/* === Mobile Bottom Bar === */}
       {isMobile && (
-        <div
-          data-mobile-controls
-          hidden={hideMobileControls}
+        <div data-mobile-controls hidden={hideMobileControls}
           className="fixed left-4 right-4 z-[1001] bg-dashboard-panel border border-dashboard-border rounded-lg p-3 shadow-lg"
-          style={{ bottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
-        >
+          style={{ bottom: 'calc(1rem + env(safe-area-inset-bottom))' }}>
           <div className="space-y-2.5">
-            <MetricSelector selectedMetric={selectedMetric} onMetricChange={onMetricChange} onOpen={onMetricMenuOpen} />
-            <SearchBox onSearch={onSearch} onSearchSubmit={onSearchSubmit} metros={metros} onMetroSearch={onMetroSearch} dropUp />
+            {metricSelector}
+            {searchBox}
           </div>
         </div>
       )}

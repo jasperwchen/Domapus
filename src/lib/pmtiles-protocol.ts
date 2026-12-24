@@ -1,8 +1,7 @@
-// PMTiles Protocol handler for MapLibre GL
 import { FetchSource, PMTiles, Protocol, type RangeResponse } from 'pmtiles';
 import { addProtocol } from 'maplibre-gl';
 import type { AddProtocolAction, GetResourceResponse, AddProtocolResponseData } from 'maplibre-gl';
-import { trackError } from './analytics';
+import { reportMapError } from '@/components/dashboard/map/error';
 import { dataUrl } from './data-url';
 
 let protocolAdded = false;
@@ -29,13 +28,8 @@ export class HeaderPrefixSource extends FetchSource {
   }
 }
 
-/**
- * One fetch per tile URL however many sources ask for it. The map reads the ZIP tileset
- * through two sources (classes on one, highlight flags on the other), and each fetched every
- * tile: +1.34 MB and +7 requests on a cold load. Each caller gets its own copy of the bytes,
- * because MapLibre transfers the ArrayBuffer to a worker and detaches it. The shared fetch is
- * aborted only once every caller has aborted.
- */
+// Sharing tile requests between the two ZIP sources saves 1.34 MB and 7 cold-load requests.
+// Each caller needs its own bytes because MapLibre transfers buffers to a worker.
 export function shareTileFetches(load: AddProtocolAction): AddProtocolAction {
   const shared = new Map<string, {
     result: Promise<GetResourceResponse<AddProtocolResponseData>>;
@@ -51,10 +45,10 @@ export function shareTileFetches(load: AddProtocolAction): AddProtocolAction {
       const result = load(params, controller);
       const created = { result, controller, waiting: 0 };
       shared.set(key, created);
-      result.then(
-        () => setTimeout(() => { if (shared.get(key) === created) shared.delete(key); }, KEEP_MS),
-        () => { if (shared.get(key) === created) shared.delete(key); },
-      );
+      const forget = () => {
+        if (shared.get(key) === created) shared.delete(key);
+      };
+      result.then(() => setTimeout(forget, KEEP_MS), forget);
       entry = created;
     }
     const mine = entry;
@@ -64,12 +58,9 @@ export function shareTileFetches(load: AddProtocolAction): AddProtocolAction {
       if (shared.get(key) === mine) shared.delete(key);
       mine.controller.abort();
     }, { once: true });
-    // pmtiles answers with a Uint8Array; handing both callers the same one left the second
-    // with a detached buffer and every one of its tiles errored.
-    return mine.result.then((r) => ({
+    return mine.result.then(r => ({
       ...r,
-      data: r.data instanceof Uint8Array ? r.data.slice()
-        : r.data instanceof ArrayBuffer ? r.data.slice(0) : r.data,
+      data: r.data instanceof Uint8Array || r.data instanceof ArrayBuffer ? r.data.slice(0) : r.data,
     }));
   };
 }
@@ -81,11 +72,9 @@ export function addPMTilesProtocol() {
     const protocol = new Protocol();
     protocol.add(new PMTiles(new HeaderPrefixSource(dataUrl("us_zip_codes.pmtiles"))));
     addProtocol('pmtiles', shareTileFetches(protocol.tile));
-    protocolAdded = true;
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : "PMTiles protocol registration failed";
-    console.warn('[PMTiles] Protocol registration warning:', err);
-    trackError("pmtiles_protocol_failed", errMsg);
-    protocolAdded = true; // Mark as added to prevent retries
+    reportMapError(err, "pmtiles_protocol_failed", "PMTiles protocol registration failed",
+      "[PMTiles] Protocol registration warning:", "warn");
   }
+  protocolAdded = true;
 }

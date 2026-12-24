@@ -31,8 +31,9 @@ export function cutSnapshotPacks(snapshot: SnapshotPayload): Record<string, Snap
 
   // Metro search ranks by homes sold even before the homes-sold pack arrives.
   const metros = dicts.me;
-  const metroCodes = d[f.indexOf("me")];
-  const sales = d[f.indexOf("hs")];
+  const data = Object.fromEntries(f.map((column, index) => [column, d[index]]));
+  const metroCodes = data.me;
+  const sales = data.hs;
   const totals = Array<number>(metros.length).fill(0);
   for (let row = 0; row < z.length; row++) {
     const code = metroCodes[row];
@@ -42,12 +43,15 @@ export function cutSnapshotPacks(snapshot: SnapshotPayload): Record<string, Snap
     .sort((a, b) => totals[b] - totals[a] || metros[a].localeCompare(metros[b]))
     .map(code => metros[code]);
 
+  const common = { format, version, release_id, built_utc, period_end, null_sentinel };
   return Object.fromEntries(Object.entries(PACK_COLUMNS).map(([name, columns]) => {
     const pick = <T>(source: Record<string, T>) => Object.fromEntries(
       columns.filter(column => Object.prototype.hasOwnProperty.call(source, column)).map(column => [column, source[column]]),
     );
-    const pack = { format, version, release_id, built_utc, period_end, null_sentinel,
-      scales: pick(scales), dicts: pick(dicts), f: [...columns], d: columns.map(column => d[f.indexOf(column)]) };
+    const pack = {
+      ...common, scales: pick(scales), dicts: pick(dicts), f: [...columns],
+      d: columns.map(column => data[column]),
+    };
     return [name, name === "core"
       ? { ...pack, ...coreHeader, z, metro_order }
       : { ...pack, n: z.length }];

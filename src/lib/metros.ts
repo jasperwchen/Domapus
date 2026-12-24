@@ -6,6 +6,10 @@ export interface MetroIndex {
   zipsOf: ReadonlyMap<string, readonly string[]>;
 }
 
+export function rankMetros(names: Iterable<string>, sold: ReadonlyMap<string, number>): string[] {
+  return [...names].sort((a, b) => (sold.get(b) ?? 0) - (sold.get(a) ?? 0) || a.localeCompare(b));
+}
+
 /** Every metro in the snapshot and its member ZIPs. One pass over the `me` column. */
 export function buildMetroIndex(store: ZipTable): MetroIndex {
   const zipsOf = new Map<string, string[]>();
@@ -20,23 +24,21 @@ export function buildMetroIndex(store: ZipTable): MetroIndex {
   }
   // Homes sold, not ZIP count: Pennsylvania cuts its metros into small ZIPs, and a count
   // ranked Pittsburgh above Chicago and Los Angeles.
-  const names = store.header.metro_order?.filter(name => zipsOf.has(name)) ?? [...zipsOf.keys()].sort(
-    (a, b) => (sold.get(b) ?? 0) - (sold.get(a) ?? 0) || a.localeCompare(b),
-  );
+  const names = store.header.metro_order?.filter(name => zipsOf.has(name)) ?? rankMetros(zipsOf.keys(), sold);
   return { names, zipsOf };
 }
 
-/** Names containing the query, earliest match first, then biggest market. */
-export function matchMetros(names: readonly string[], query: string, limit = 8): string[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [];
-  const hits: { name: string; at: number; rank: number }[] = [];
-  names.forEach((name, rank) => {
+/** Names containing the query, earliest match first, then in the supplied market order. */
+export function matchMetros(names: readonly string[], query: string, limit?: number): readonly string[] {
+  if (!query) return names;
+  const q = query.toLowerCase();
+  const hits: { name: string; at: number }[] = [];
+  names.forEach(name => {
     const at = name.toLowerCase().indexOf(q);
-    if (at >= 0) hits.push({ name, at, rank });
+    if (at >= 0) hits.push({ name, at });
   });
-  hits.sort((a, b) => a.at - b.at || a.rank - b.rank);
-  return hits.slice(0, limit).map((h) => h.name);
+  hits.sort((a, b) => a.at - b.at);
+  return (limit === undefined ? hits : hits.slice(0, limit)).map(hit => hit.name);
 }
 
 /** Union of the members' polygon bounds (anchor points where a bbox is missing). */

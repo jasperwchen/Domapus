@@ -8,10 +8,7 @@ type ErrorBoundaryState = { hasError: boolean };
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   private headingRef = React.createRef<HTMLHeadingElement>();
 
-  constructor(props: ErrorBoundaryProps) {
-    super(props);
-    this.state = { hasError: false };
-  }
+  state = { hasError: false };
 
   static getDerivedStateFromError() {
     return { hasError: true };
@@ -27,10 +24,6 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       this.headingRef.current?.focus();
     }
   }
-
-  handleTryAgain = () => {
-    window.location.reload();
-  };
 
   render() {
     if (this.state.hasError) {
@@ -49,7 +42,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           <p className="text-muted-foreground mb-6 max-w-md">
             We&apos;ve logged the issue and will look into it. Please try again.
           </p>
-          <Button onClick={this.handleTryAgain}>
+          <Button onClick={() => window.location.reload()}>
             Try Again
           </Button>
         </div>

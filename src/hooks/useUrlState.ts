@@ -1,5 +1,6 @@
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLatest } from './use-latest';
 import { useMapPresence } from '@/lib/map-presence';
 
 export interface UrlState {
@@ -18,9 +19,8 @@ export function parseView(params: URLSearchParams): Pick<UrlState, "lat" | "lng"
   };
   const lat = read("lat", -85.051129, 85.051129);
   const lng = read("lng", -180, 180);
-  return { lat: lat !== undefined && lng !== undefined ? lat : undefined,
-    lng: lat !== undefined && lng !== undefined ? lng : undefined,
-    zoom: read("zoom", 2, 18) };
+  const valid = lat !== undefined && lng !== undefined;
+  return { lat: valid ? lat : undefined, lng: valid ? lng : undefined, zoom: read("zoom", 2, 18) };
 }
 
 export function useUrlState() {
@@ -28,18 +28,18 @@ export function useUrlState() {
   const [navigation, setNavigation] = useState(location);
   const ownSearchRef = useRef<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
-  const paramsRef = useRef(searchParams);
-  const writerRef = useRef(setSearchParams);
-  paramsRef.current = searchParams;
-  writerRef.current = setSearchParams;
-  const debounceTimerRef = useRef<number | null>(null);
+  const paramsRef = useLatest(searchParams);
+  const writerRef = useLatest(setSearchParams);
+  const debounceTimerRef = useRef<number>();
   const { visible } = useMapPresence();
-  const visibleRef = useRef(visible);
-  visibleRef.current = visible;
-  // The search the map last showed. Coming back to it from a page the map sat hidden behind is
-  // not a navigation: re-applying it would move the camera and reset the panels.
+  const visibleRef = useLatest(visible);
+  // Returning to the same search must leave the camera and panels alone.
   const shownSearchRef = useRef(location.search);
   const hiddenRef = useRef(!visible);
+  const cancelPending = useCallback(() => {
+    window.clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = undefined;
+  }, []);
   useLayoutEffect(() => {
     if (!visible) {
       hiddenRef.current = true;
@@ -54,17 +54,11 @@ export function useUrlState() {
       return;
     }
     ownSearchRef.current = null;
-    if (debounceTimerRef.current !== null) {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
+    cancelPending();
     setNavigation(location);
-  }, [location, visible]);
-  useEffect(() => () => {
-    if (debounceTimerRef.current !== null) window.clearTimeout(debounceTimerRef.current);
-  }, []);
+  }, [location, visible, cancelPending]);
+  useEffect(() => cancelPending, [cancelPending]);
 
-  // Update URL state (replaceState to avoid polluting browser history)
   const setUrlState = useCallback((updates: Partial<UrlState>, debounce = false) => {
     const updateParams = () => {
       // Hidden behind another page, a write would put the map's address over that page's.
@@ -72,11 +66,8 @@ export function useUrlState() {
       // Delayed viewport writes must merge with the latest selection, including a close.
       const newParams = new URLSearchParams(paramsRef.current);
       Object.entries(updates).forEach(([key, value]) => {
-        if (value !== undefined && value !== null) {
-          newParams.set(key, String(value));
-        } else {
-          newParams.delete(key);
-        }
+        if (value == null) newParams.delete(key);
+        else newParams.set(key, String(value));
       });
       paramsRef.current = newParams;
       ownSearchRef.current = newParams.size ? `?${newParams}` : '';
@@ -84,18 +75,15 @@ export function useUrlState() {
     };
 
     if (debounce) {
-      // Debounce map position updates
-      if (debounceTimerRef.current !== null) {
-        window.clearTimeout(debounceTimerRef.current);
-      }
+      cancelPending();
       debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = undefined;
         updateParams();
-        debounceTimerRef.current = null;
       }, 500);
     } else {
       updateParams();
     }
-  }, []);
+  }, [paramsRef, writerRef, visibleRef, cancelPending]);
 
   return { setUrlState, navigation };
 }

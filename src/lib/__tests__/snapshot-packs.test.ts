@@ -1,24 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { snapshot } from "@/test/packed-snapshot";
+import { makeSnapshotPacks, snapshotStore, transposePack } from "@/test/packed-snapshot";
 import { PAINTED_METRICS } from "../metrics";
 import { buildMetroIndex } from "../metros";
-import { transposeSnapshot } from "../snapshot";
-import { cutSnapshotPacks } from "../snapshot-packs";
-import { ZipTable } from "../zip-table";
 
-const packs = cutSnapshotPacks(snapshot);
-const core = transposeSnapshot(packs.core);
-if (!("z" in core.header)) throw Error("Core has no ZIP index");
-const base = ZipTable.from(core.header, core.buffers);
+const packs = makeSnapshotPacks();
+const base = snapshotStore(packs.core);
+const table = snapshotStore();
 
 describe("ZipTable packs", () => {
   it.each(Object.keys(PAINTED_METRICS))("merges %s by row with the same values as the full snapshot", metric => {
-    const { header, buffers } = transposeSnapshot(packs[metric]);
-    if ("z" in header) throw Error("Only core should have a ZIP index");
+    const { header, buffers } = transposePack(packs[metric]);
     const merged = base.merge(header, buffers);
-    const full = transposeSnapshot(snapshot);
-    if (!("z" in full.header)) throw Error("Full snapshot has no ZIP index");
-    const table = ZipTable.from(full.header, full.buffers);
 
     expect(merged).not.toBe(base);
     expect(merged.zips).toBe(base.zips);
@@ -37,8 +29,7 @@ describe("ZipTable packs", () => {
   });
 
   it("refuses a different release and leaves the original table intact", () => {
-    const { header, buffers } = transposeSnapshot({ ...packs.zhvi, release_id: "b".repeat(64) });
-    if ("z" in header) throw Error("Only core should have a ZIP index");
+    const { header, buffers } = transposePack({ ...packs.zhvi, release_id: "b".repeat(64) });
     expect(() => base.merge(header, buffers)).toThrow(/release does not match/);
     expect(base.hasColumn("zhvi")).toBe(false);
   });

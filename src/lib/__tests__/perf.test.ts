@@ -18,15 +18,12 @@ describe("measure", () => {
     finishMetricSwitch(metricSwitchTicket("median_sale_price"));
     expect(performance.getEntriesByName("map:metricSwitch")).toHaveLength(1);
   });
-  it("drops its start mark", () => {
+  it("drops start marks and keeps a bounded, most-recent window per name", () => {
     mark("t:start");
-    measure("t", "t:start");
+    measure("t", "t:start", { i: 0 });
     expect(performance.getEntriesByName("t:start", "mark")).toHaveLength(0);
     expect(performance.getEntriesByName("t", "measure")).toHaveLength(1);
-  });
-
-  it("keeps a bounded, most-recent window per name", () => {
-    for (let i = 0; i < 500; i++) {
+    for (let i = 1; i < 500; i++) {
       mark("t:start");
       measure("t", "t:start", { i });
     }

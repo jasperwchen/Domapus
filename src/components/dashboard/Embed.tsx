@@ -47,13 +47,9 @@ export function EmbedCredit({ label, source, bottom }: { label: string; source: 
   params.delete("embed");
   const query = params.size ? `?${params}` : "";
   return (
-    <a
-      href={`${BASE_PATH}${query}`}
-      target="_blank"
-      rel="noopener"
+    <a href={`${BASE_PATH}${query}`} target="_blank" rel="noopener"
       className={`absolute ${bottom ? "bottom-10" : "top-3"} left-3 z-[10] flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-md border border-border bg-card/95 px-2.5 py-1.5 text-xs shadow-md backdrop-blur-sm hover:bg-card`}
-      aria-label="Open this map on Domapus (opens in a new tab)"
-    >
+      aria-label="Open this map on Domapus (opens in a new tab)">
       <img src={`${BASE_PATH}Logo.svg`} alt="" width="18" height="18" className="h-[18px] w-[18px] shrink-0" />
       <span className="shrink-0 font-semibold text-foreground">Domapus</span>
       <span className="min-w-0 truncate text-muted-foreground">{label}</span>

@@ -1,5 +1,6 @@
 import { useRef, useEffect, useLayoutEffect, useCallback, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useLatest } from "@/hooks/use-latest";
 import { useMapPresence } from "@/lib/map-presence";
 
 interface MobileBottomSheetProps {
@@ -18,18 +19,23 @@ const SNAP_FULL = 100;
 const VELOCITY_THRESHOLD = 0.5;
 const DRAG_THRESHOLD = 10;
 
+function closestSnap(height: number, velocity: number) {
+  if (velocity > VELOCITY_THRESHOLD) return height > SNAP_PEEK + 10 ? SNAP_PEEK : SNAP_CLOSED;
+  if (velocity < -VELOCITY_THRESHOLD) return height < SNAP_PEEK - 10 ? SNAP_PEEK : SNAP_FULL;
+  if (height <= SNAP_PEEK / 2) return SNAP_CLOSED;
+  if (height <= (SNAP_PEEK + SNAP_FULL) / 2) return SNAP_PEEK;
+  return SNAP_FULL;
+}
+
 export function MobileBottomSheet({ isOpen, onClose, onExited, peek = false, children }: MobileBottomSheetProps) {
-  const dragRef = useRef({
-    isDragging: false,
-    startY: 0,
-    startHeight: 0,
-    currentHeight: 0,
-    lastY: 0,
-    lastTime: 0,
-    previousY: 0,
-    previousTime: 0,
-    hasMoved: false,
-  });
+  const dragRef = useRef<{
+    startY: number;
+    startHeight: number;
+    currentHeight: number;
+    last: { y: number; time: number };
+    previous: { y: number; time: number };
+    hasMoved: boolean;
+  } | null>(null);
   const [sheetHeight, setSheetHeight] = useState(SNAP_CLOSED);
   const [isDragging, setIsDragging] = useState(false);
   const [isVisible, setIsVisible] = useState(false);
@@ -38,29 +44,16 @@ export function MobileBottomSheet({ isOpen, onClose, onExited, peek = false, chi
   const [bottomOffset, setBottomOffset] = useState(0);
   const sheetRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
-  const onExitedRef = useRef(onExited);
-  onExitedRef.current = onExited;
+  const onExitedRef = useLatest(onExited);
 
   useEffect(() => {
     const updateLayout = () => {
       const header = document.querySelector<HTMLElement>('[data-top-bar]');
       const vv = window.visualViewport;
-      const layoutH = window.innerHeight;
-      const keyboardGap = vv
-        ? Math.max(0, layoutH - (vv.offsetTop + vv.height))
-        : 0;
-      // The sheet covers the metric and search controls rather than sitting above them.
-      setBottomOffset(keyboardGap);
-
-      const topBarBottom = header
-        ? header.getBoundingClientRect().bottom
-        : 0;
-      const availableBottom = vv
-        ? vv.offsetTop + vv.height
-        : layoutH;
-
-      const available = Math.max(0, availableBottom - topBarBottom);
-      setMaxSheetHeightPx(available);
+      const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+      // Cover the search controls while leaving room for the keyboard and top bar.
+      setBottomOffset(Math.max(0, window.innerHeight - bottom));
+      setMaxSheetHeightPx(Math.max(0, bottom - (header?.getBoundingClientRect().bottom ?? 0)));
     };
 
     updateLayout();
@@ -70,17 +63,13 @@ export function MobileBottomSheet({ isOpen, onClose, onExited, peek = false, chi
 
     const header = document.querySelector<HTMLElement>('[data-top-bar]');
     const observer = new ResizeObserver(updateLayout);
-    if (header && observer) {
-      observer.observe(header);
-    }
+    if (header) observer.observe(header);
 
     return () => {
       window.removeEventListener('resize', updateLayout);
       window.visualViewport?.removeEventListener('resize', updateLayout);
       window.visualViewport?.removeEventListener('scroll', updateLayout);
-      if (observer) {
-        observer.disconnect();
-      }
+      observer.disconnect();
     };
   }, []);
 
@@ -100,7 +89,7 @@ export function MobileBottomSheet({ isOpen, onClose, onExited, peek = false, chi
       }, 300);
       return () => clearTimeout(timer);
     }
-  }, [isOpen]);
+  }, [isOpen, onExitedRef]);
 
   useEffect(() => {
     if (peek && isOpen) setSheetHeight(h => Math.min(h, SNAP_PEEK));
@@ -108,99 +97,49 @@ export function MobileBottomSheet({ isOpen, onClose, onExited, peek = false, chi
   }, [peek]);
 
   const snapTo = useCallback((targetHeight: number) => {
-    if (targetHeight <= 10) {
-      setSheetHeight(SNAP_CLOSED);
-      onClose();
-    } else {
-      setSheetHeight(Math.min(targetHeight, SNAP_FULL));
-    }
+    setSheetHeight(targetHeight);
+    if (targetHeight === SNAP_CLOSED) onClose();
   }, [onClose]);
-
-  const getClosestSnap = useCallback((height: number, velocity: number) => {
-    if (velocity > VELOCITY_THRESHOLD) {
-      if (height > SNAP_PEEK + 10) return SNAP_PEEK;
-      return SNAP_CLOSED;
-    }
-    if (velocity < -VELOCITY_THRESHOLD) {
-      if (height < SNAP_PEEK - 10) return SNAP_PEEK;
-      return SNAP_FULL;
-    }
-
-    const snaps = [SNAP_CLOSED, SNAP_PEEK, SNAP_FULL];
-    let closest = snaps[0];
-    let minDist = Math.abs(height - closest);
-    for (const snap of snaps) {
-      const dist = Math.abs(height - snap);
-      if (dist < minDist) {
-        minDist = dist;
-        closest = snap;
-      }
-    }
-    return closest;
-  }, []);
 
   const handlePointerStart = useCallback((e: React.PointerEvent) => {
     if (e.button !== 0) return;
-    const now = Date.now();
+    const sample = { y: e.clientY, time: Date.now() };
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
-      isDragging: true,
-      startY: e.clientY,
-      startHeight: sheetHeight,
-      currentHeight: sheetHeight,
-      lastY: e.clientY,
-      lastTime: now,
-      previousY: e.clientY,
-      previousTime: now,
-      hasMoved: false,
+      startY: e.clientY, startHeight: sheetHeight, currentHeight: sheetHeight,
+      last: sample, previous: sample, hasMoved: false,
     };
     setIsDragging(true);
   }, [sheetHeight]);
 
   const handlePointerMove = useCallback((e: React.PointerEvent) => {
-    if (!dragRef.current.isDragging) return;
-
-    const deltaY = dragRef.current.startY - e.clientY;
-    const deltaPercent = maxSheetHeightPx > 0 ? (deltaY / maxSheetHeightPx) * 100 : 0;
-    const now = Date.now();
-
-    if (Math.abs(e.clientY - dragRef.current.startY) > DRAG_THRESHOLD) {
-      dragRef.current.hasMoved = true;
-    }
-
-    dragRef.current.previousY = dragRef.current.lastY;
-    dragRef.current.previousTime = dragRef.current.lastTime;
-    dragRef.current.lastY = e.clientY;
-    dragRef.current.lastTime = now;
-
-    const newHeight = Math.max(0, Math.min(SNAP_FULL + 5, dragRef.current.startHeight + deltaPercent));
-    dragRef.current.currentHeight = newHeight;
-    setSheetHeight(newHeight);
+    const drag = dragRef.current;
+    if (!drag) return;
+    const delta = drag.startY - e.clientY;
+    const percent = maxSheetHeightPx > 0 ? delta / maxSheetHeightPx * 100 : 0;
+    drag.hasMoved ||= Math.abs(delta) > DRAG_THRESHOLD;
+    drag.previous = drag.last;
+    drag.last = { y: e.clientY, time: Date.now() };
+    drag.currentHeight = Math.max(0, Math.min(SNAP_FULL + 5, drag.startHeight + percent));
+    setSheetHeight(drag.currentHeight);
   }, [maxSheetHeightPx]);
 
   const handlePointerEnd = useCallback((e: React.PointerEvent) => {
-    if (!dragRef.current.isDragging) return;
-
+    const drag = dragRef.current;
+    if (!drag) return;
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch (err) {
-      // Pointer may already be released; safe to ignore.
-      void err;
+    } catch {
+      // Pointer capture may already have been released.
     }
-
     const now = Date.now();
-    const dt = now - dragRef.current.previousTime || 1;
-    const dy = e.clientY - dragRef.current.previousY;
-    const velocity = now - dragRef.current.lastTime > 100 || e.type === "pointercancel" ? 0 : dy / dt;
-
-    dragRef.current.isDragging = false;
+    // A pause or cancellation ends the flick; snap by position alone.
+    const velocity = now - drag.last.time > 100 || e.type === "pointercancel"
+      ? 0 : (e.clientY - drag.previous.y) / (now - drag.previous.time || 1);
+    dragRef.current = null;
     setIsDragging(false);
-
-    if (!dragRef.current.hasMoved) return;
-
-    const closest = getClosestSnap(dragRef.current.currentHeight, velocity);
-    snapTo(closest);
-  }, [getClosestSnap, snapTo]);
+    if (drag.hasMoved) snapTo(closestSnap(drag.currentHeight, velocity));
+  }, [snapTo]);
 
   useEffect(() => {
     if (!isVisible) return;
@@ -260,7 +199,6 @@ export function MobileBottomSheet({ isOpen, onClose, onExited, peek = false, chi
           paddingBottom: 'env(safe-area-inset-bottom)',
         }}
       >
-        {/* Drag handle area */}
         <div className="relative flex-shrink-0">
           <div
             className="absolute inset-x-0 -top-5 h-16 cursor-grab active:cursor-grabbing touch-none select-none z-10"
@@ -279,7 +217,6 @@ export function MobileBottomSheet({ isOpen, onClose, onExited, peek = false, chi
           </button>
         </div>
 
-        {/* Content */}
         <div className="flex-1 overflow-hidden min-h-0">
           {children}
         </div>

@@ -6,14 +6,7 @@ import type { ZipData } from "@/components/dashboard/map/types";
 /** How a level is rendered. */
 export type FormatType = "price" | "number" | "days" | "percent" | "months";
 
-/**
- * How a change is rendered:
- *   percent  ratio change, "+4.2%"
- *   ppt      percentage-point change on a percent level, "+2.3 pts"
- *   days     difference in days, "+17 days"
- *   months   difference in months, "-1.4 months"
- * DOM and months-of-supply YoY are never percents.
- */
+// DOM and months-of-supply YoY are differences in days and months.
 export type ChangeFormat = "percent" | "ppt" | "days" | "months";
 
 export interface MetricInfo {
@@ -23,78 +16,52 @@ export interface MetricInfo {
   /** Year-over-year companion, if the metric has one. */
   yoyKey?: keyof ZipData;
   yoyFormat?: ChangeFormat;
-  /** Month-over-month. ZHVI only — see the header comment. */
   momKey?: keyof ZipData;
   momFormat?: ChangeFormat;
   /** Offered in the map's metric dropdown. The rest are detail-panel only. */
   painted?: boolean;
 }
 
+type YearlyLevel<Key = keyof ZipData> = Key extends `${infer Level}_yoy`
+  ? Level & keyof ZipData : never;
+type MetricRow = [key: YearlyLevel, label: string, format: FormatType];
+
+const YOY_FORMAT: Record<FormatType, ChangeFormat> = {
+  price: "percent", number: "percent", days: "days", percent: "ppt", months: "months",
+};
+
+function metricTable(rows: MetricRow[], painted = false): Record<string, MetricInfo> {
+  return Object.fromEntries(rows.map(([key, label, format]) => [key, {
+    key, label, format, yoyKey: `${key}_yoy`,
+    yoyFormat: YOY_FORMAT[format],
+    ...(painted ? { painted: true } : {}),
+  }]));
+}
+
 export const METRICS: Record<string, MetricInfo> = {
-  // --- Painted: offered in the dropdown -------------------------------------
   zhvi: {
     key: "zhvi", label: "Zillow Home Value Index", format: "price",
     momKey: "zhvi_mom", momFormat: "percent",
     yoyKey: "zhvi_yoy", yoyFormat: "percent", painted: true,
   },
-  median_sale_price: {
-    key: "median_sale_price", label: "Median Sale Price", format: "price",
-    yoyKey: "median_sale_price_yoy", yoyFormat: "percent", painted: true,
-  },
-  median_ppsf: {
-    key: "median_ppsf", label: "Median Price per Sq Ft", format: "price",
-    yoyKey: "median_ppsf_yoy", yoyFormat: "percent", painted: true,
-  },
-  homes_sold: {
-    key: "homes_sold", label: "Homes Sold", format: "number",
-    yoyKey: "homes_sold_yoy", yoyFormat: "percent", painted: true,
-  },
-  active_listings: {
-    key: "active_listings", label: "Active Listings", format: "number",
-    yoyKey: "active_listings_yoy", yoyFormat: "percent", painted: true,
-  },
-  median_dom: {
-    key: "median_dom", label: "Median Days on Market", format: "days",
-    yoyKey: "median_dom_yoy", yoyFormat: "days", painted: true,
-  },
-  sold_above_list: {
-    key: "sold_above_list", label: "% Sold Above List", format: "percent",
-    yoyKey: "sold_above_list_yoy", yoyFormat: "ppt", painted: true,
-  },
-  months_of_supply: {
-    key: "months_of_supply", label: "Months of Supply", format: "months",
-    yoyKey: "months_of_supply_yoy", yoyFormat: "months", painted: true,
-  },
-
-  // --- Detail panel only ----------------------------------------------------
-  median_list_price: {
-    key: "median_list_price", label: "Median New Listing Price", format: "price",
-    yoyKey: "median_list_price_yoy", yoyFormat: "percent",
-  },
-  median_list_ppsf: {
-    key: "median_list_ppsf", label: "Median Listing Price per Sq Ft", format: "price",
-    yoyKey: "median_list_ppsf_yoy", yoyFormat: "percent",
-  },
-  new_listings: {
-    key: "new_listings", label: "New Listings", format: "number",
-    yoyKey: "new_listings_yoy", yoyFormat: "percent",
-  },
-  pending_sales: {
-    key: "pending_sales", label: "Pending Sales", format: "number",
-    yoyKey: "pending_sales_yoy", yoyFormat: "percent",
-  },
-  inventory: {
-    key: "inventory", label: "Inventory", format: "number",
-    yoyKey: "inventory_yoy", yoyFormat: "percent",
-  },
-  avg_sale_to_list_ratio: {
-    key: "avg_sale_to_list_ratio", label: "Sale-to-List Ratio", format: "percent",
-    yoyKey: "avg_sale_to_list_ratio_yoy", yoyFormat: "ppt",
-  },
-  off_market_in_two_weeks: {
-    key: "off_market_in_two_weeks", label: "% Off Market in 2 Weeks", format: "percent",
-    yoyKey: "off_market_in_two_weeks_yoy", yoyFormat: "ppt",
-  },
+  ...metricTable([
+    ["median_sale_price", "Median Sale Price", "price"],
+    ["median_ppsf", "Median Price per Sq Ft", "price"],
+    ["homes_sold", "Homes Sold", "number"],
+    ["active_listings", "Active Listings", "number"],
+    ["median_dom", "Median Days on Market", "days"],
+    ["sold_above_list", "% Sold Above List", "percent"],
+    ["months_of_supply", "Months of Supply", "months"],
+  ], true),
+  ...metricTable([
+    ["median_list_price", "Median New Listing Price", "price"],
+    ["median_list_ppsf", "Median Listing Price per Sq Ft", "price"],
+    ["new_listings", "New Listings", "number"],
+    ["pending_sales", "Pending Sales", "number"],
+    ["inventory", "Inventory", "number"],
+    ["avg_sale_to_list_ratio", "Sale-to-List Ratio", "percent"],
+    ["off_market_in_two_weeks", "% Off Market in 2 Weeks", "percent"],
+  ]),
 };
 
 export type MetricKey = keyof typeof METRICS;
@@ -140,7 +107,6 @@ if (import.meta.env.DEV) {
   }
 }
 
-/** The dropdown's contents. Eight of fifteen; the rest are detail-panel only. */
 export const PAINTED_METRICS: Record<string, MetricInfo> = Object.fromEntries(
   Object.entries(METRICS).filter(([, m]) => m.painted),
 );

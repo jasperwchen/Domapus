@@ -8,7 +8,7 @@ export function mark(name: string): void {
   try {
     performance.mark(name);
   } catch {
-    /* buffer exhausted — instrumentation must never break the page */
+    /* Timing buffers can fill. */
   }
 }
 
@@ -36,9 +36,7 @@ export function finishMetricSwitch(ticket: number | null): void {
   pendingSwitch = null;
 }
 
-/** Entries kept per measure name. Every auto-scale re-cut adds a few, so an unbounded buffer
- *  grows for the life of a tab. The bench reads a whole metric cycle back, which is well
- *  under this, so only the oldest go. */
+// Keep enough entries for a benchmark cycle without unbounded growth on long-lived tabs.
 const KEEP_PER_NAME = 100;
 
 function trim(name: string): void {
@@ -51,12 +49,12 @@ function trim(name: string): void {
   }
 }
 
-/** Measure from `start` to now, then drop the start mark. Returns ms, or null when unavailable. */
-export function measure(name: string, start: string, detail?: unknown): number | null {
+function recordMeasure(name: string, start: string | undefined, detail?: unknown): number | null {
   if (!PERF) return null;
   try {
-    const duration = performance.measure(name, { start, detail })?.duration ?? null;
-    performance.clearMarks(start);
+    const options = { start: start ?? performance.now(), detail };
+    const duration = performance.measure(name, options)?.duration ?? null;
+    if (typeof start === "string") performance.clearMarks(start);
     trim(name);
     return duration;
   } catch {
@@ -64,7 +62,10 @@ export function measure(name: string, start: string, detail?: unknown): number |
   }
 }
 
-/** Measure a synchronous span. Returns whatever `fn` returns. */
+export function measure(name: string, start: string, detail?: unknown): number | null {
+  return recordMeasure(name, start, detail);
+}
+
 export function span<T>(name: string, fn: () => T, detail?: unknown): T {
   if (!PERF) return fn();
   const start = `${name}:start`;
@@ -82,14 +83,7 @@ const counters = new Map<string, number>();
 export function count(name: string, by = 1): number {
   const next = (counters.get(name) ?? 0) + by;
   counters.set(name, next);
-  if (PERF) {
-    try {
-      performance.measure(name, { start: performance.now(), detail: { count: next } });
-      trim(name);
-    } catch {
-      /* ignore */
-    }
-  }
+  recordMeasure(name, undefined, { count: next });
   return next;
 }
 
