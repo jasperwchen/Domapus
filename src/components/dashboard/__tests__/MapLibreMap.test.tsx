@@ -108,7 +108,10 @@ describe("MapLibreMap", () => {
     expect(performance.getEntriesByName("map:firstTiles")).toHaveLength(1);
   });
 
-  it("replays the map data when the plain fallback style replaces an installed style", async () => {
+  it.each([
+    ["the plain fallback style replaces an installed style", true],
+    ["the style returns after a lost graphics context", false],
+  ])("replays the map data when %s", async (_, replaced) => {
     const onMapMove = vi.fn();
     const zip = "00501";
     const store = {
@@ -139,8 +142,10 @@ describe("MapLibreMap", () => {
     const listenerCounts = () => events.map(event => map.handlers.get(event)?.size);
     expect(listenerCounts()).toEqual([1, 1, 1, 1]);
 
-    map.setStyle({ version: 8, sources: {}, layers: [] }, { diff: false });
-    expect(map.getSource("zips")).toBeUndefined();
+    if (replaced) {
+      map.setStyle({ version: 8, sources: {}, layers: [] }, { diff: false });
+      expect(map.getSource("zips")).toBeUndefined();
+    } else await emit("style.load");
     await flush();
     await flush();
     expect([...map.sources.keys()]).toEqual(sources);

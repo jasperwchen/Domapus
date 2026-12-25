@@ -316,9 +316,10 @@ export function MapLibreMap(props: MapProps) {
         loaded = true;
         clearTimeout(fallbackTimer);
         if (!current) mark("map:styleLoad");
-        if (map.getSource(ZIP_SOURCE)) return;
         try {
-          installZipLayers(map);
+          // After a lost graphics context MapLibre brings back the layers but not the ZIP colours
+          // or highlights, so everything below runs again either way.
+          if (!map.getSource(ZIP_SOURCE)) installZipLayers(map);
           current?.painter.dispose();
           current = { map, painter: new ChoroplethPainter(map), points: pointLayers(map), metro: [] };
           handlers.current?.restore();

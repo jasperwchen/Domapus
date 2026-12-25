@@ -28,7 +28,10 @@ export function useUrlState() {
   const [navigation, setNavigation] = useState(location);
   const ownSearchRef = useRef<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
-  const paramsRef = useLatest(searchParams);
+  // The router commits a write as a low-priority update. A render before that still sees the old
+  // address, and copying it back made the next viewport write drop the ZIP on slow devices.
+  const paramsRef = useRef(searchParams);
+  useLayoutEffect(() => { paramsRef.current = searchParams; }, [searchParams]);
   const writerRef = useLatest(setSearchParams);
   const debounceTimerRef = useRef<number>();
   const { visible } = useMapPresence();
