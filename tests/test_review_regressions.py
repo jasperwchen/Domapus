@@ -88,3 +88,11 @@ def test_backtest_purges_future_calibration_and_uses_origin_counts(monkeypatch):
     assert origins["last_calibration"] + max(forecast.HORIZONS) <= origins["first_evaluation"]
     assert origins["purged"] > 0
     assert min(seen) < 180
+
+
+def test_backtest_scores_the_newest_month_that_fits():
+    # The first origin plus 12 strides leaves exactly 12 months to score the last one.
+    months = forecast.MIN_TRAIN + 12 * forecast.ORIGIN_STRIDE + max(forecast.HORIZONS)
+    levels = 12 + np.cumsum(np.random.default_rng(3).normal(.002, .01, (months, 3)), axis=0)
+    origins = forecast.backtest(levels, np.ones(3, dtype=bool))["origins"]
+    assert origins["total"] + origins["purged"] == 13

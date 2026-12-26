@@ -89,7 +89,8 @@ def _tier(counts: np.ndarray) -> np.ndarray:
 
 def backtest(LZ: np.ndarray, eligible: np.ndarray) -> dict:
     """Refit every origin using only its own training data."""
-    origins = list(range(MIN_TRAIN, LZ.shape[0] - max(HORIZONS), ORIGIN_STRIDE))
+    # An origin o is scored at o + h - 1, so the last one that fits is len - max(h).
+    origins = list(range(MIN_TRAIN, LZ.shape[0] - max(HORIZONS) + 1, ORIGIN_STRIDE))
     if len(origins) < 4:
         raise PipelineError(f"forecast: only {len(origins)} backtest origins; need at least 4")
     half = len(origins) // 2

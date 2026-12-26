@@ -12,6 +12,7 @@ import pyarrow.parquet as pq
 from .contracts import (
     OPTIONAL_CONSTANTS,
     GRAINS,
+    ODD_ABOVE,
     PipelineError,
     RANGES,
     assert_columns_absent,
@@ -20,7 +21,7 @@ from .contracts import (
     assert_zip_format,
     require,
 )
-from .units import METRICS, resolve
+from .units import METRICS, coerce, resolve
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +31,9 @@ PRICE_METRICS = ("median_sale_price", "median_ppsf", "median_list_price", "media
 # At most one in 1,000 observed prices per metric/month may be omitted.
 # The cached 2012-2026 panel's worst rate is 8/24,563 (0.033%).
 MAX_INVALID_PRICE_SHARE = 0.001
+# More than this is a units change, not odd homes. The worst month since 2012 is 0.93%
+# (days on market, 2013).
+MAX_ODD_SHARE = 0.02
 
 # String types so "00501" keeps its leading zeros.
 FORCED_TYPES = {
@@ -70,6 +74,24 @@ def _rename_batch(batch: pa.RecordBatch, binding) -> pa.RecordBatch:
     return pa.RecordBatch.from_arrays(cols, schema=PANEL_SCHEMA)
 
 
+def _tally(tbl: pa.Table, values, flagged) -> list[dict]:
+    counts = pa.table({
+        "period": tbl["PERIOD END"],
+        "observed": pc.cast(pc.is_valid(values), pa.int64()),
+        "flagged": pc.cast(flagged, pa.int64()),
+    })
+    return counts.group_by("period").aggregate([("observed", "sum"), ("flagged", "sum")]).to_pylist()
+
+
+def _blank(tbl: pa.Table, flagged, binding, metric: str) -> pa.Table:
+    """Null the flagged levels and their feed YoY."""
+    for column in (binding.level[metric], binding.yoy[metric]):
+        if column is not None:
+            tbl = tbl.set_column(tbl.schema.get_field_index(column), column,
+                                 pc.if_else(flagged, None, tbl[column].cast(pa.float64())))
+    return tbl
+
+
 def _clean_prices(tbl: pa.Table, binding, quality: dict) -> pa.Table:
     for metric in PRICE_METRICS:
         header = binding.level[metric]
@@ -78,16 +100,11 @@ def _clean_prices(tbl: pa.Table, binding, quality: dict) -> pa.Table:
         valid = pc.and_(pc.is_finite(values),
                         pc.and_(pc.greater_equal(values, lo), pc.less_equal(values, hi)))
         invalid = pc.fill_null(pc.invert(valid), False)
-        counts = pa.table({
-            "period": tbl["PERIOD END"],
-            "observed": pc.cast(pc.is_valid(values), pa.int64()),
-            "invalid": pc.cast(invalid, pa.int64()),
-        }).group_by("period").aggregate([("observed", "sum"), ("invalid", "sum")])
-        for row in counts.to_pylist():
+        for row in _tally(tbl, values, invalid):
             entry = quality.setdefault((metric, row["period"]),
                                        {"observed": 0, "invalid": 0, "samples": []})
             entry["observed"] += row["observed_sum"]
-            entry["invalid"] += row["invalid_sum"]
+            entry["invalid"] += row["flagged_sum"]
         if not pc.any(invalid).as_py():
             continue
         for row in tbl.select(["PERIOD END", "REGION NAME", header]).filter(invalid).to_pylist():
@@ -96,12 +113,37 @@ def _clean_prices(tbl: pa.Table, binding, quality: dict) -> pa.Table:
                 value = row[header]
                 samples.append({"zip": row["REGION NAME"],
                                 "value": value if math.isfinite(value) else str(value)})
-        for column in (header, binding.yoy[metric]):
-            if column is not None:
-                data = values if column == header else tbl[column]
-                tbl = tbl.set_column(tbl.schema.get_field_index(column), column,
-                                     pc.if_else(invalid, None, data))
+        tbl = _blank(tbl, invalid, binding, metric)
     return tbl
+
+
+def _set_odd_aside(tbl: pa.Table, binding, latest_period: str, odd: dict, tally: dict) -> pa.Table:
+    """Null odd levels in every month, so no later stage can use one. Keeps the latest for display."""
+    for metric, limit in ODD_ABOVE.items():
+        header = binding.level[metric]
+        values = tbl[header].cast(pa.float64())
+        flagged = pc.fill_null(pc.greater(values, limit), False)
+        for row in _tally(tbl, values, flagged):
+            entry = tally.setdefault((metric, row["period"]), [0, 0])
+            entry[0] += row["observed_sum"]
+            entry[1] += row["flagged_sum"]
+        if not pc.any(flagged).as_py():
+            continue
+        latest = tbl.filter(pc.and_(flagged, pc.equal(tbl["PERIOD END"], latest_period)))
+        for row in latest.select(["REGION NAME", header]).to_pylist():
+            odd.setdefault(metric, {})[row["REGION NAME"]] = coerce(metric, row[header])
+        tbl = _blank(tbl, flagged, binding, metric)
+    return tbl
+
+
+def _check_odd_share(tally: dict) -> None:
+    flooded = [
+        f"  {metric} {period}: {flagged}/{observed} above {ODD_ABOVE[metric]:,.0f}"
+        for (metric, period), (observed, flagged) in sorted(tally.items())
+        if flagged > MAX_ODD_SHARE * observed
+    ]
+    require(not flooded, f"redfin_raw: more than {MAX_ODD_SHARE:.0%} of a month's values are "
+                         "implausibly high; possible units change.\n" + "\n".join(flooded))
 
 
 def _price_quality_report(quality: dict) -> dict:
@@ -164,6 +206,8 @@ def ingest(csv_path: Path, panel_path: Path) -> tuple[dict, list[dict]]:
     latest_period = None
     latest_rows: list[dict] = []
     quality: dict = {}
+    odd_values: dict[str, dict] = {}
+    odd_tally: dict = {}
     writer = None
 
     try:
@@ -203,9 +247,10 @@ def ingest(csv_path: Path, panel_path: Path) -> tuple[dict, list[dict]]:
                 prev_period = last
                 periods.update(pc.unique(ends).to_pylist())
 
-                tbl = _clean_prices(tbl, binding, quality)
                 if latest_period is None:
                     latest_period = first
+                tbl = _clean_prices(tbl, binding, quality)
+                tbl = _set_odd_aside(tbl, binding, latest_period, odd_values, odd_tally)
                 if first == latest_period:
                     keep = tbl.filter(pc.equal(tbl["PERIOD END"], latest_period))
                     latest_rows.extend(keep.to_pylist())
@@ -229,6 +274,7 @@ def ingest(csv_path: Path, panel_path: Path) -> tuple[dict, list[dict]]:
     keys = pq.read_table(panel_path, columns=["zip", "period_end"])
     assert_unique_key(keys, GRAINS["panel"], "redfin_panel")
     price_quality = _price_quality_report(quality)
+    _check_odd_share(odd_tally)
 
     report = {
         "rows": rows,
@@ -243,12 +289,15 @@ def ingest(csv_path: Path, panel_path: Path) -> tuple[dict, list[dict]]:
         "panel_bytes": panel_path.stat().st_size,
         "binding": binding.report(),
         "price_quality": price_quality,
+        "odd_values": odd_values,
     }
     log.info(
         "Redfin: %s rows, %s periods (%s..%s), %s ZIPs; latest %s has %s ZIPs",
         f"{rows:,}", report["periods"], report["period_min"], report["period_max"],
         f"{report['zips']:,}", latest_period, f"{report['latest_zips']:,}",
     )
+    log.info("Redfin: %s odd values shown but not used: %s", sum(map(len, odd_values.values())),
+             {metric: len(zips) for metric, zips in odd_values.items()})
     return report, latest_rows
 
 

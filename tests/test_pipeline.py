@@ -6,7 +6,8 @@ from itertools import pairwise
 import pytest
 
 from conftest import (
-    ROOT, SAMPLE, SAMPLE_2026_08, assemble_records, envelope, feed_header, months_back, read_json, write_json,
+    ROOT, SAMPLE, SAMPLE_2026_08, assemble_records, envelope, feed_header, metadata, months_back,
+    read_json, write_json, zillow_records,
 )
 
 from pipeline import changes, dim, probe, redfin, serialize, sources, zhvi
@@ -386,6 +387,14 @@ def test_zcta_meta_loads_and_is_keyed_by_zip():
     assert set(meta["00601"]) == {"city", "county", "state", "metro", "lat", "lng"}
 
 
+def test_counties_carry_their_official_names():
+    # The panel prints these as they are. "Orleans" would lose its Parish, and "Baltimore" is two places.
+    kinds = ("County", "Parish", "Borough", "Area", "Municipality", "Region", "Municipio", "Island", "city")
+    bare = {r["county"] for r in dim.load(ROOT / "public" / "data" / "zcta-meta.csv").values()
+            if not r["county"].endswith(kinds)}
+    assert bare == {"District of Columbia", "Carson City"}
+
+
 def test_zhvi_changes():
     months = [months_back(date(2026, 7, 31), n).isoformat() for n in range(12, -1, -1)]
     header = "RegionID,RegionName," + ",".join(months) + "\n"
@@ -707,6 +716,29 @@ def test_spatial_run_finds_the_cluster_and_skips_thin_zips():
     spatial.run(again)
     assert {z: r["lisa"] for z, r in again.items()} == {z: r["lisa"] for z, r in records.items()}, \
         "seeded permutations: a rebuild over the same input must reproduce the classes"
+
+
+def test_a_zip_without_near_neighbours_gets_no_verdict_and_no_hold():
+    from pipeline import spatial
+
+    records = _spatial_records()
+    records["88888"] = {"lat": 47.0, "lng": -110.0, "rel": 2, "homes_sold": 40,
+                        "median_sale_price": 3_000_000.0}
+    quiet = next(z for z in records if z == "15015")
+    report = spatial.run(records, previous={"88888": 4, quiet: 1}, previously_held=set())
+    assert report["n"] == 400 and report["too_far_zips"] == 1
+    assert records["88888"]["lisa"] is None
+    assert report["held"] == [quiet] and records[quiet]["lisa"] == 1
+    shown = sum(n for name, n in report["class_counts"].items() if name != "ns")
+    assert report["bh_significant"] == shown - 1, "a hold is last month's verdict, not a new one"
+
+
+def test_a_row_of_blanks_is_not_sales_data():
+    zips = ["70112", "75001"]
+    redfin_rows = {"70112": {"period_end": "2026-11-30", "median_sale_price": None},
+                   "75001": {"period_end": "2026-11-30", "homes_sold": 3}}
+    _, _, coverage = serialize.assemble(metadata(zips), zillow_records(zips), redfin_rows)
+    assert (coverage["zhvi_only"], coverage["both"]) == (1, 1)
 
 
 def test_spatial_run_refuses_a_graph_it_cannot_build():

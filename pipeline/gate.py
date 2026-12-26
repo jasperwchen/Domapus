@@ -7,6 +7,8 @@ from pathlib import Path
 from statistics import median
 
 from .contracts import PipelineError, require
+from .serialize import COVERAGE, COVERAGE_STATE
+from .units import has_sales
 
 log = logging.getLogger(__name__)
 
@@ -20,6 +22,32 @@ COVERAGE_LIMIT = 0.02
 COVERAGE_MIN_ZIPS = 100
 
 MOVE = 0.25  # "moved" means |new/live - 1| > 25%
+
+
+# A state with this many ZIPs in Zillow has a housing market. PR and VI have none.
+MIN_STATE_ZIPS = 10
+
+
+def states_without_sales(records: dict) -> list[str]:
+    """States Zillow covers and Redfin does not, such as Louisiana since the November 2026 release."""
+    valued: dict[str, int] = {}
+    selling = set()
+    for row in records.values():
+        if row.get("zhvi") is not None:
+            valued[row.get("state")] = valued.get(row.get("state"), 0) + 1
+        if has_sales(row):
+            selling.add(row.get("state"))
+    return sorted(s for s, n in valued.items() if s and n >= MIN_STATE_ZIPS and s not in selling)
+
+
+def coverage(records: dict, skip: set[str]) -> dict:
+    """Counts for the month-over-month check. `skip` keeps a state Redfin dropped, or brought
+    back, from blocking every other state."""
+    counts = dict.fromkeys(COVERAGE, 0)
+    for row in records.values():
+        if row.get("state") not in skip:
+            counts[COVERAGE_STATE[has_sales(row), row.get("zhvi") is not None]] += 1
+    return counts
 
 
 def _median(values: list[float]) -> float | None:
@@ -120,7 +148,7 @@ def gate(new: dict, live: dict, thresholds: dict, coverage: dict | None = None,
             )
 
     if coverage and live_coverage:
-        for k in ("both", "redfin_only", "zhvi_only", "no_data"):
+        for k in COVERAGE:
             prev = live_coverage.get(k)
             if not prev:
                 continue

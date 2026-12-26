@@ -12,6 +12,9 @@ log = logging.getLogger(__name__)
 
 # Ungated, 79.7% of price islands had fewer than 10 sales.
 K_SHIPPED = 8
+# About 30 miles. A ZIP whose 8th neighbour is farther has no local market to stand out from:
+# Pahoa, HI was once compared across 228 km.
+MAX_NEIGHBOUR_KM = 50
 K_REPORTED = (4, 8, 16, 32)   # global I is k-dependent; quoting one number is meaningless
 NPERM = 999
 FDR_Q = 0.05
@@ -60,9 +63,10 @@ def benjamini_hochberg(p: np.ndarray, q: float) -> np.ndarray:
     return out
 
 
-def local_moran(v: np.ndarray, nb: np.ndarray, nperm: int = NPERM, q: float = FDR_Q,
-                seed: int = 0) -> dict:
-    """v: [Z] values ALREADY filtered to eligible ZIPs; nb: [Z x k] neighbour indices, self excluded."""
+def local_moran(v: np.ndarray, nb: np.ndarray, tested: np.ndarray, nperm: int = NPERM,
+                q: float = FDR_Q, seed: int = 0) -> dict:
+    """v: [Z] values ALREADY filtered to eligible ZIPs; nb: [Z x k] neighbour indices, self excluded.
+    tested: which ZIPs get a verdict. The rest still count as neighbours."""
     k = nb.shape[1]
     z = (v - v.mean()) / v.std(ddof=0)
     lag = z[nb].mean(1)                                # row-standardised, w_ij = 1/k
@@ -77,7 +81,8 @@ def local_moran(v: np.ndarray, nb: np.ndarray, nperm: int = NPERM, q: float = FD
         ge += np.abs(z * z[samp].mean(1)) >= np.abs(Ii)
 
     p = (ge + 1) / (nperm + 1)
-    sig = benjamini_hochberg(p, q)
+    sig = np.zeros(n, dtype=bool)
+    sig[tested] = benjamini_hochberg(p[tested], q)
     cls = np.where(
         sig,
         np.where(z > 0, np.where(lag > 0, 1, 4), np.where(lag > 0, 3, 2)),
@@ -133,15 +138,20 @@ def run(records: dict, previous: dict | None = None,
     pts = _project(lon, lat)
     dist, idx = cKDTree(pts).query(pts, k=max(K_REPORTED) + 1)
 
-    result = local_moran(v, idx[:, 1:K_SHIPPED + 1])
-    cls, held = _apply_hysteresis(result["cls"], zips, previous, previously_held)
+    d8 = _chord_to_km(dist[:, K_SHIPPED])
+    near = d8 <= MAX_NEIGHBOUR_KM
+    result = local_moran(v, idx[:, 1:K_SHIPPED + 1], near)
+    # Counted before the holds, which are last month's verdicts.
+    significant = int((result["cls"] != 0).sum())
+    tested_zips = [z for z, ok in zip(zips, near, strict=True) if ok]
+    cls, held = _apply_hysteresis(result["cls"][near], tested_zips, previous, previously_held)
 
     for rec in records.values():
         rec["lisa"] = None
     counts = dict.fromkeys(CLASS_NAMES.values(), 0)
     # Median sales per class reveals any remaining low-sample bias.
     sales = {name: [] for name in CLASS_NAMES.values()}
-    for zip_code, code in zip(zips, cls, strict=True):
+    for zip_code, code in zip(tested_zips, cls, strict=True):
         rec = records[zip_code]
         rec["lisa"] = int(code)
         name = CLASS_NAMES[int(code)]
@@ -156,26 +166,26 @@ def run(records: dict, previous: dict | None = None,
     z = (v - v.mean()) / v.std(ddof=0)
     moran = {str(k): round(float((z * z[idx[:, 1:k + 1]].mean(1)).mean()), 4) for k in K_REPORTED}
 
-    d8 = _chord_to_km(dist[:, K_SHIPPED])
-
     # Bonferroni at about 9,500 ZIPs would need about 190,000 permutations, so use BH FDR.
-    bonferroni = FDR_Q / len(zips)
+    bonferroni = FDR_Q / len(tested_zips)
     report = {
         "gated": True,
         "gate": "rel >= 1 (rse < 10%)",
-        "n": len(zips),
+        "n": len(tested_zips),
+        "max_neighbour_km": MAX_NEIGHBOUR_KM,
+        "too_far_zips": len(zips) - len(tested_zips),
         "k_shipped": K_SHIPPED,
         "permutations": NPERM,
         "fdr_q": FDR_Q,
         "moran_I_by_k": moran,
         "class_counts": counts,
         "lisa_median_n_by_class": median_n,
-        "bh_significant": int((cls != 0).sum()),
-        "raw_p_below_05": int((result["p"] < 0.05).sum()),
+        "bh_significant": significant,
+        "raw_p_below_05": int((result["p"][near] < 0.05).sum()),
         "hysteresis_held": len(held),
         # Next release reads this back: a ZIP held once is not eligible to be held again.
         "held": sorted(held),
-        "median_8th_neighbour_km": round(float(np.median(d8)), 2),
+        "median_8th_neighbour_km": round(float(np.median(d8[near])), 2),
         "bonferroni_threshold": bonferroni,
         "bonferroni_attainable": bonferroni >= 1.0 / (NPERM + 1),
         "permutations_for_bonferroni": int(np.ceil(1.0 / bonferroni)) - 1,
@@ -183,7 +193,7 @@ def run(records: dict, previous: dict | None = None,
     log.info(
         "LISA (gated, n = %s): I@k8 = %s, %s significant after BH; classes %s; "
         "median 8th-neighbour %.1f km",
-        f"{len(zips):,}", moran["8"], f"{report['bh_significant']:,}", counts,
+        f"{len(tested_zips):,}", moran["8"], f"{report['bh_significant']:,}", counts,
         report["median_8th_neighbour_km"],
     )
     return report

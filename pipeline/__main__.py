@@ -140,24 +140,28 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
         (r.get("period_begin") for r in redfin_records.values() if r.get("period_begin")), None
     )
 
-    assembled = _report("s3_assemble", "ok", coverage={k: coverage[k] for k in serialize.COVERAGE},
-                        validation=validation, changes=changes_report)
+    no_sales_states = gate.states_without_sales(records)
+    if no_sales_states:
+        log.warning("Redfin has no sales data for %s. Publishing without it.", ", ".join(no_sales_states))
+    assembled = _report("s3_assemble", "ok", validation=validation, changes=changes_report,
+                        coverage={**{k: coverage[k] for k in serialize.COVERAGE},
+                                  "no_sales_states": no_sales_states})
 
     live_payload = serialize.read_live(LIVE_SNAPSHOT)
     # Only what the gate and LISA hysteresis read, not all fifty columns.
     prev_ts, live = serialize.decode_live(
-        live_payload, keys={*gate.GATED, "homes_sold", "lisa"},
+        live_payload, keys={*gate.GATED, *units.METRICS, "state", "lisa"},
     )
 
     # Gate before generating publishable artifacts; earlier stages write working files only.
     _require("s3_assemble")
     live_manifest = probe.read_manifest(LIVE_MANIFEST)
-    live_coverage = live_manifest.get("coverage")
+    skip_states = {*no_sales_states, *gate.states_without_sales(live)}
     # File on disk but empty decode = corrupt/stale format; fail closed (see gate.live_expected).
     gate_report = _stage(
         "s4_gate", gate.gate, records, live, gate.load_thresholds(GATE_BASELINE),
-        coverage=assembled["coverage"],
-        live_coverage=live_coverage,
+        coverage=gate.coverage(records, skip_states),
+        live_coverage=gate.coverage(live, skip_states),
         override=override_gate, reason=override_reason,
         live_expected=LIVE_SNAPSHOT.exists(),
     )
@@ -229,6 +233,7 @@ def run(redfin_csv: Path | None, zhvi_csv: Path | None, skip_probe: bool,
                 "latest_affected": [e for e in redfin_report["price_quality"]["affected"]
                                     if e["period"] == redfin_period],
             },
+            "odd_values": redfin_report["odd_values"],
         },
         "zhvi": {"period_end": zhvi_period, "zips": len(zhvi_records),
                  "panel": zhvi_panel_report},

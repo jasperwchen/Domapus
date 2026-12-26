@@ -9,7 +9,7 @@ import pytest
 from conftest import SAMPLE, metadata, zillow_records, write_panel, read_json
 
 from pipeline import changes, classify, history, paint, redfin, serialize
-from pipeline.contracts import PipelineError, RANGES
+from pipeline.contracts import ODD_ABOVE, PipelineError, RANGES
 from pipeline.units import LEVEL_HEADERS, READ_COLUMNS, YOY_HEADERS, resolve
 
 
@@ -71,6 +71,34 @@ def test_clean_months_cannot_dilute_a_bad_month(binding):
     redfin._clean_prices(price_table([200_000.0] * 10_000, period="2026-08-31"), binding, quality)
     with pytest.raises(PipelineError, match="median_sale_price 2026-09-30: 1/999"):
         redfin._price_quality_report(quality)
+
+
+def odd_table(metric, value, period="2026-09-30", count=100):
+    columns = {"PERIOD END": [period] * count, "REGION NAME": [f"{i:05d}" for i in range(count)]}
+    for key, limit in ODD_ABOVE.items():
+        columns[LEVEL_HEADERS[key][0]] = [value if key == metric else None, float(limit),
+                                          *[limit / 2] * (count - 2)]
+        columns[YOY_HEADERS[key][0]] = [5.0] * count
+    return pa.table(columns)
+
+
+@pytest.mark.parametrize("metric", ODD_ABOVE)
+def test_an_odd_value_is_kept_for_display_and_used_by_nothing(metric, binding):
+    odd, tally = {}, {}
+    value = float(ODD_ABOVE[metric] * 2)
+    for period in ("2026-09-30", "2026-08-31"):
+        clean = redfin._set_odd_aside(odd_table(metric, value, period), binding, "2026-09-30", odd, tally)
+        assert clean[LEVEL_HEADERS[metric][0]].to_pylist()[:2] == [None, ODD_ABOVE[metric]]
+        assert clean[YOY_HEADERS[metric][0]].to_pylist()[:2] == [None, 5.0]
+    assert odd == {metric: {"00000": value}}, "only the latest month is shown"
+    redfin._check_odd_share(tally)
+
+
+def test_a_month_full_of_odd_values_is_a_units_change(binding):
+    tally = {}
+    redfin._set_odd_aside(odd_table("median_dom", 5_000.0, count=20), binding, "2026-09-30", {}, tally)
+    with pytest.raises(PipelineError, match="median_dom 2026-09-30: 1/20 above 1,095"):
+        redfin._check_odd_share(tally)
 
 
 def test_optional_yoy_and_all_null_prices_remain_supported():

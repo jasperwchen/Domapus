@@ -58,6 +58,17 @@ RANGES = {
     "months_of_supply_yoy": (-1e4, 1e4),
 }
 
+# Levels above these are shown but never used. ZIPs with three or more sales stayed under
+# them in November 2026, at most $4,409 per square foot, 632 days and 82 months.
+ODD_ABOVE = {
+    "median_sale_price": 5e7,
+    "median_list_price": 5e7,
+    "median_ppsf": 5e3,
+    "median_list_ppsf": 5e3,
+    "median_dom": 3 * 365,
+    "months_of_supply": 100,
+}
+
 
 def assert_unique_key(tbl: pa.Table, keys, name: str, sample: int = 5) -> None:
     """Run before any reduction: an unproven key made `drop_duplicates` pick arbitrary rows."""

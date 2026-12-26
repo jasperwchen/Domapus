@@ -72,6 +72,27 @@ def test_a_small_bucket_moving_a_few_zips_passes(thresholds):
     gate.gate(new, live, thresholds, coverage={**cov, "zhvi_only": 627}, live_coverage=cov)
 
 
+def test_a_state_redfin_drops_or_brings_back_does_not_block_the_rest(thresholds):
+    full = _snapshot(6000, 400_000)
+    for i, row in enumerate(full.values()):
+        row["state"] = "LA" if i < 400 else "TX"
+    gone = {z: {"state": r["state"], "zhvi": r["zhvi"]} if r["state"] == "LA" else r
+            for z, r in full.items()}
+    # Zillow does not cover PR, so a blank PR is not news.
+    gone["00901"] = {"state": "PR"}
+
+    assert gate.states_without_sales(full) == []
+    assert gate.states_without_sales(gone) == ["LA"]
+    for new, live in ((gone, full), (full, gone)):
+        skip = {"LA"}
+        report = gate.gate(new, live, thresholds, coverage=gate.coverage(new, skip),
+                           live_coverage=gate.coverage(live, skip))
+        assert report["failures"] == []
+        with pytest.raises(PipelineError, match=r"coverage\.zhvi_only|coverage\.both"):
+            gate.gate(new, live, thresholds, coverage=gate.coverage(new, set()),
+                      live_coverage=gate.coverage(live, set()))
+
+
 def test_override_requires_a_written_reason(thresholds):
     live = _snapshot(5000, 400_000)
     new = _snapshot(5000, 4_000)

@@ -141,6 +141,11 @@ def resolve(header, error) -> Binding:
     return Binding(level, yoy, aliased, missing_yoy)
 
 
+def has_sales(row: dict) -> bool:
+    """Redfin ships rows with every value blank, so look at the values, not the row."""
+    return any(row.get(metric) is not None for metric in METRICS)
+
+
 def coerce(key: str, val):
     # Feed-scale correction belongs to reconciliation, before YoY is overwritten.
     if val is None:

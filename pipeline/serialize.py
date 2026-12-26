@@ -9,7 +9,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from .contracts import PipelineError, assert_ranges, require
-from .units import METRICS, coerce
+from .units import METRICS, coerce, has_sales
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +27,9 @@ SOURCE_KEYS = METADATA_KEYS + ZHVI_KEYS + REDFIN_KEYS
 STAT_KEYS = ["msp_rse", "dom_rse", "rel", "f_h12", "f_sigma", "f_tier", "lisa"]
 
 COVERAGE = ("both", "redfin_only", "zhvi_only", "no_data")
+# (has Redfin values, has a Zillow value) -> name
+COVERAGE_STATE = {(True, True): "both", (True, False): "redfin_only",
+                  (False, True): "zhvi_only", (False, False): "no_data"}
 COVERAGE_CODE = {"no_data": 0, "zhvi_only": 1, "redfin_only": 2, "both": 3}
 
 DICT_COLUMNS = ("st", "ci", "co", "me")
@@ -93,14 +96,12 @@ def assemble(zcta_meta: dict, zhvi: dict, redfin: dict, geometry: dict | None = 
     max_period = None
     coverage = dict.fromkeys(COVERAGE, 0)
     anchored = 0
-    states = {(True, True): "both", (True, False): "redfin_only",
-              (False, True): "zhvi_only", (False, False): "no_data"}
 
     for zip_code, meta in zcta_meta.items():
         r = redfin.get(zip_code)
         z = zhvi.get(zip_code)
 
-        state = states[bool(r), bool(z)]
+        state = COVERAGE_STATE[has_sales(r or {}), bool(z)]
         coverage[state] += 1
         raw = {**meta, **(r or {}), **(z or {})}
 

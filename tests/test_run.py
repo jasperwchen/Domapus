@@ -142,7 +142,7 @@ def _write_month(d: Path, header, zips, levels, zhvi, latest: date, keep: int) -
 def release(tmp_path_factory) -> dict:
     """Use real Denver ZCTAs and recent synthetic panels so freshness checks keep working."""
     d = tmp_path_factory.mktemp("release")
-    rng = np.random.default_rng(20260924)
+    rng = np.random.default_rng(22)
     meta = _denver(60)
     zips = [r["zcta"] for r in meta]
     latest = month_end(date.today().replace(day=1) - timedelta(days=1))
@@ -224,6 +224,7 @@ def test_a_first_run_builds_every_stage(site, release):
         if e["period"] == manifest["redfin"]["period_end"]
     ]
     assert "affected" not in quality
+    assert manifest["redfin"]["odd_values"] == ingest["redfin"]["odd_values"]
     # No live release: nothing to compare against, so it publishes.
     assert manifest["content_changed"] is True and manifest["previous_content_digest"] is None
     for asset in manifest["assets"]["paint"].values():
