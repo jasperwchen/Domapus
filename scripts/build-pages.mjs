@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { STATE_NAMES } from "../src/lib/states.ts";
@@ -19,9 +20,6 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
 const monthLabel = (iso) => iso
   ? new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" })
   : "";
-
-/** The same month a year earlier, for "From October 2025 to October 2026". */
-const yearBefore = (iso) => iso ? `${+iso.slice(0, 4) - 1}${iso.slice(4, 7)}-01` : "";
 
 const usd = (v) => v == null ? "" : `$${Math.round(v).toLocaleString("en-US")}`;
 const pct = (v) => {
@@ -55,26 +53,17 @@ export function decodeSnapshot(snap) {
 
 const hasData = (r) => r.zhvi != null || r.msp != null;
 
-/** Centre and zoom that fit the ZIPs' polygon bounds into a w x h map. */
-export function viewOf(rows, w = 800, h = 450) {
-  let W = Infinity, S = Infinity, E = -Infinity, N = -Infinity;
+/** The ZIPs' outer edges as west,south,east,north, for the map to fit at whatever size it gets. */
+export function boundsOf(rows) {
+  const edges = [Infinity, Infinity, -Infinity, -Infinity];
   for (const r of rows) {
     if (r.lat == null || r.lng == null) continue;
-    const box = r.bw != null && r.bs != null && r.be != null && r.bn != null
-      ? [r.lng + r.bw, r.lat + r.bs, r.lng + r.be, r.lat + r.bn]
-      : [r.lng, r.lat, r.lng, r.lat];
-    W = Math.min(W, box[0]);
-    S = Math.min(S, box[1]);
-    E = Math.max(E, box[2]);
-    N = Math.max(N, box[3]);
+    edges[0] = Math.min(edges[0], r.lng + (r.bw ?? 0));
+    edges[1] = Math.min(edges[1], r.lat + (r.bs ?? 0));
+    edges[2] = Math.max(edges[2], r.lng + (r.be ?? 0));
+    edges[3] = Math.max(edges[3], r.lat + (r.bn ?? 0));
   }
-  if (!Number.isFinite(W)) return null;
-  const merc = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
-  const zx = Math.log2((w / 256) * (360 / Math.max(E - W, 1e-3)));
-  const zy = Math.log2((h / 256) * ((2 * Math.PI) / Math.max(merc(N) - merc(S), 1e-5)));
-  const zoom = Math.min(12, Math.max(3, Math.min(zx, zy) - 0.2));
-  const lat = (180 / Math.PI) * (2 * Math.atan(Math.exp((merc(N) + merc(S)) / 2)) - Math.PI / 2);
-  return { lat: +lat.toFixed(4), lng: +((W + E) / 2).toFixed(4), zoom: +zoom.toFixed(1) };
+  return Number.isFinite(edges[0]) ? edges.map((v) => +v.toFixed(3)).join(",") : null;
 }
 
 // Sale-price changes rank noise; ZHVI still needs the rel >= 1 sample gate.
@@ -82,7 +71,14 @@ function ranked(rows) {
   const ok = rows.filter((r) => r.rel >= 1 && r.zhvi_yoy != null);
   if (ok.length < MIN_RANKED) return null;
   ok.sort((a, b) => b.zhvi_yoy - a.zhvi_yoy || a.zip.localeCompare(b.zip));
-  return { rising: ok.slice(0, 5), falling: ok.slice(-5).reverse(), n: ok.length };
+  // Split by the direction the page prints: the bottom five of a rising market are still rising,
+  // and "0.0%" belongs in neither list.
+  const tenths = (r) => Math.round(r.zhvi_yoy * 10);
+  return {
+    rising: ok.filter((r) => tenths(r) > 0).slice(0, 5),
+    falling: ok.filter((r) => tenths(r) < 0).slice(-5).reverse(),
+    n: ok.length,
+  };
 }
 
 const mostCommon = (values) => {
@@ -98,6 +94,7 @@ function selectMetros(rows) {
     .filter(([, zs]) => zs.length >= MIN_METRO_ZIPS)
     .map(([name, zs]) => ({
       name, slug: slugify(name), rows: zs,
+      adjective: `${name.split(",")[0]}-area`,
       state: mostCommon(zs.map((r) => r.st)),
       states: [...new Set(zs.map((r) => r.st).filter(Boolean))].sort(),
     }))
@@ -116,13 +113,19 @@ export function metroPageSlugs(snapshot) {
 }
 
 /** Every page as { path, title, html }, keyed by its path below the base. */
-export function buildPages(snapshot, manifest, base) {
+export function buildPages(snapshot, manifest, base, publicDir = "public") {
   const rows = decodeSnapshot(snapshot).filter(hasData);
   const ctx = {
     base,
     salesPeriod: monthLabel(snapshot.period_end),
     zhviMonth: monthLabel(snapshot.zhvi_month),
-    zhviYearBefore: monthLabel(yearBefore(snapshot.zhvi_month)),
+    noSales: new Set(manifest.coverage?.no_sales_states),
+    odd: manifest.redfin?.odd_values ?? {},
+    // Made by scripts/make-previews.mjs for the largest places. The rest share one picture.
+    image: (rel) => {
+      const file = `previews/${rel.replace(/\/$/, "").replace("/", "-")}.jpg`;
+      return existsSync(path.join(publicDir, file)) ? file : "preview.png";
+    },
     released: (manifest.generated_utc ?? snapshot.built_utc ?? "").slice(0, 10),
   };
 
@@ -132,7 +135,7 @@ export function buildPages(snapshot, manifest, base) {
   const states = [...stateRows]
     .filter(([code]) => STATE_NAMES[code])
     .map(([code, zs]) => ({
-      code, name: STATE_NAMES[code], rows: zs,
+      code, name: STATE_NAMES[code], adjective: STATE_NAMES[code], rows: zs, states: [code],
       metros: metros.filter((m) => m.states.includes(code)),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -157,9 +160,9 @@ ${urls.map((u) => `  <url><loc>${esc(origin + base + u)}</loc>${lastmod}</url>`)
 }
 
 function mapLinks(rows, ctx) {
-  const v = viewOf(rows);
-  if (!v) return { iframe: "", link: ctx.base };
-  const q = `metric=zhvi&lat=${v.lat}&lng=${v.lng}&zoom=${v.zoom}`;
+  const bounds = boundsOf(rows);
+  if (!bounds) return { iframe: "", link: ctx.base };
+  const q = `metric=zhvi&bounds=${bounds}`;
   return {
     link: `${ctx.base}?${q}`,
     iframe: `<iframe src="${esc(`${ctx.base}?embed=1&${q}`)}" loading="lazy" title="Map of Zillow home values by ZIP code"></iframe>`,
@@ -174,33 +177,48 @@ function rankedLists(rows, ctx) {
 <h2>Home values rising and falling fastest</h2>
 <p>Change in the Zillow Home Value Index over the year to ${esc(ctx.zhviMonth)}, among the ${r.n} ZIP codes with enough sales to rank.</p>
 <div class="cols">
-<div><h3>Rising</h3><ol>${r.rising.map(li).join("")}</ol></div>
-<div><h3>Falling</h3><ol>${r.falling.map(li).join("")}</ol></div>
+<div><h3>Rising</h3>${r.rising.length ? `<ol>${r.rising.map(li).join("")}</ol>` : "<p>No ZIPs rose this year.</p>"}</div>
+<div><h3>Falling</h3>${r.falling.length ? `<ol>${r.falling.map(li).join("")}</ol>` : "<p>No ZIPs fell this year.</p>"}</div>
 </div>
 </section>`;
 }
 
-function summary(name, rows, ctx) {
+/** The answer first: which way home values went, and in how many ZIPs. */
+function summary(area, ctx) {
+  const { rows } = area;
   const zv = rows.filter((r) => r.zhvi_yoy != null);
   const up = zv.filter((r) => r.zhvi_yoy > 0).length;
   const down = zv.filter((r) => r.zhvi_yoy < 0).length;
   const sales = rows.filter((r) => r.msp != null).length;
   const n = (v) => v.toLocaleString("en-US");
-  const total = `${name} has a total of ${n(rows.length)} ZIP codes with housing data`;
-  const parts = [sales
-    ? `${total}, ${n(sales)} of them with Redfin sales data for the three months ending ${ctx.salesPeriod}.`
-    : `${total}.`];
-  if (zv.length) {
-    parts.push(`From ${ctx.zhviYearBefore} to ${ctx.zhviMonth}, the Zillow Home Value Index increased in ${n(up)} ZIP codes and decreased in ${n(down)}.`);
+  const zips = `${area.adjective} ZIP codes`;
+  const parts = [];
+  if (!zv.length) parts.push(`Housing data for ${n(rows.length)} ${zips}.`);
+  else if (up === down) parts.push(`Home values rose in ${n(up)} ${zips} and fell in ${n(down)} over the past year.`);
+  else {
+    const [verb, count] = up > down ? ["rose", up] : ["fell", down];
+    parts.push(`Home values ${verb} in ${count === zv.length ? "all" : `${n(count)} of`} ${n(zv.length)} ${zips} over the past year.`);
+  }
+  if (sales) parts.push(`Median sale prices are available in ${n(sales)} ZIP code${sales === 1 ? "" : "s"} for the three months ending ${ctx.salesPeriod}.`);
+  for (const code of area.states.filter((c) => ctx.noSales.has(c))) {
+    parts.push(`Redfin does not currently publish sales data for ${STATE_NAMES[code]}.`);
   }
   return parts.join(" ");
 }
 
+/** A number too extreme to use, shown so nobody wonders where it went. */
+const odd = (ctx, metric, zip) => {
+  const value = ctx.odd[metric]?.[zip];
+  return value == null ? "" : `<span class="odd" title="Unusual value, left out of every calculation">${value.toLocaleString("en-US")} !</span>`;
+};
+
 function zipTable(rows, ctx) {
   const sorted = [...rows].sort((a, b) => a.zip.localeCompare(b.zip));
-  const tr = (r) => `<tr><td><a href="${esc(`${ctx.base}?zip=${r.zip}`)}">${r.zip}</a></td><td>${esc(r.ci ?? "")}</td>`
+  // Home values are the default metric, and a row without one would open on a blank.
+  const metric = (r) => r.zhvi == null ? "&metric=median_sale_price" : "";
+  const tr = (r) => `<tr><td><a href="${esc(`${ctx.base}?zip=${r.zip}${metric(r)}`)}">${r.zip}</a></td><td>${esc(r.ci ?? "")}</td>`
     + `<td>${usd(r.zhvi)}</td><td>${pct(r.zhvi_yoy)}</td>`
-    + `<td>${usd(r.msp)}${r.msp != null && !(r.rel >= 1) ? "*" : ""}</td><td>${r.dom ?? ""}</td></tr>`;
+    + `<td>${usd(r.msp)}${r.msp != null && !(r.rel >= 1) ? "*" : ""}</td><td>${r.dom ?? odd(ctx, "median_dom", r.zip)}</td></tr>`;
   return `<section>
 <h2>Every ZIP code</h2>
 <div class="scroll"><table>
@@ -212,12 +230,16 @@ function zipTable(rows, ctx) {
 </section>`;
 }
 
+// Pull request previews are public copies of the site: keep them out of search and analytics.
+export const isPreview = (base) => base.includes("/pr-preview/");
+const NOINDEX = '<meta name="robots" content="noindex">';
+
 const metroPath = (m) => `metro/${m.slug}/`;
 const statePath = (s) => `state/${s.code.toLowerCase()}/`;
 
 function areaPage(area, ctx, crumbs, extra) {
   const map = mapLinks(area.rows, ctx);
-  const description = summary(area.name, area.rows, ctx);
+  const description = summary(area, ctx);
   const title = `${area.name} housing market by ZIP code, ${ctx.zhviMonth}`;
   const body = `<p class="lede">${esc(description)}</p>
 <div class="map">${map.iframe}</div>
@@ -268,7 +290,7 @@ ${states.map((s) => `<section><h2><a href="${ctx.base}${statePath(s)}" data-s="$
 }
 
 // Rank by homes sold; ZIP counts overrepresent markets with small ZIPs.
-const sold = (rows) => Math.round(rows.reduce((t, r) => t + (r.hs ?? 0), 0));
+export const sold = (rows) => Math.round(rows.reduce((t, r) => t + (r.hs ?? 0), 0));
 
 // A metro is listed under every state it touches, so the script keeps one entry per page.
 const SEARCH = `<div class="search">
@@ -357,6 +379,8 @@ ${links.map(([path, label, svg]) =>
 </header>`;
 }
 
+const GTM = '<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({"gtm.start":new Date().getTime(),event:"gtm.js"});var f=d.getElementsByTagName(s)[0],j=d.createElement(s);j.async=true;j.src="https://www.googletagmanager.com/gtm.js?id="+i;f.parentNode.insertBefore(j,f);})(window,document,"script","dataLayer","GTM-PNP9L5ZD");</script>';
+
 function page({ ctx, path: rel, title, place, description, body, crumbs }) {
   const url = SITE_ORIGIN + ctx.base + rel;
   const ld = {
@@ -384,7 +408,7 @@ function page({ ctx, path: rel, title, place, description, body, crumbs }) {
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({"gtm.start":new Date().getTime(),event:"gtm.js"});var f=d.getElementsByTagName(s)[0],j=d.createElement(s);j.async=true;j.src="https://www.googletagmanager.com/gtm.js?id="+i;f.parentNode.insertBefore(j,f);})(window,document,"script","dataLayer","GTM-PNP9L5ZD");</script>
+${isPreview(ctx.base) ? NOINDEX : GTM}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} | Domapus</title>
 <meta name="description" content="${esc(description)}">
@@ -394,7 +418,8 @@ function page({ ctx, path: rel, title, place, description, body, crumbs }) {
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${esc(url)}">
-<meta property="og:image" content="${SITE_ORIGIN}${ctx.base}preview.png">
+<meta property="og:image" content="${SITE_ORIGIN}${ctx.base}${ctx.image(rel)}">
+<meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">${JSON.stringify(ld).replace(/</g, "\\u003c")}</script>
 <style>
 :root{color-scheme:light;--bg:hsl(210 20% 98%);--card:#fff;--fg:hsl(222.2 84% 4.9%);--muted:hsl(215.4 16.3% 46.9%);--line:hsl(214.3 31.8% 91.4%);--accent:hsl(221.2 83.2% 53.3%);--panel:hsl(210 40% 96%);--up:#15803d;--dn:#dc2626}
@@ -419,11 +444,12 @@ h2{font-size:20px;margin:32px 0 8px}h3{font-size:16px;margin:8px 0}.lede{font-si
 .map iframe{width:100%;height:450px;border:1px solid var(--line);border-radius:8px}
 .cta{display:inline-block;padding:8px 14px;border-radius:6px;background:var(--accent);color:var(--bg);text-decoration:none;font-weight:600}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
-.scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}
+.scroll{max-height:75vh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}
+@media (min-width:768px){.scroll{max-height:none;overflow:clip}}
 table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
 th,td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}th{background:var(--panel);position:sticky;top:0}
-.note{color:var(--muted);font-size:13px}.up{color:var(--up)}.dn{color:var(--dn)}.metros{columns:2 240px;padding-left:18px}
+.note,.odd{color:var(--muted);font-size:13px}.up{color:var(--up)}.dn{color:var(--dn)}.metros{columns:2 240px;padding-left:18px}
 footer{max-width:960px;margin:32px auto;padding:16px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
 </style>
 </head>
@@ -440,14 +466,52 @@ ${body}
 `;
 }
 
+const swap = (html, pattern, value) => {
+  if (!pattern.test(html)) throw new Error(`index.html no longer matches ${pattern}`);
+  return html.replace(pattern, (_, before, after) => before + value + after);
+};
+
+// React replaces this. It shows after a second for slow connections, and at once to a crawler.
+const boot = (html, content) => swap(html, /(<div id="root">)(<\/div>)/, `<div class="boot">${content}</div>`);
+
+export function homeShell(indexHtml, base, states) {
+  return boot(indexHtml, `<h1>U.S. housing market by ZIP code</h1>
+<p>Domapus maps home values, sale prices and market activity by ZIP code, with monthly data from Redfin and Zillow.</p>
+<p><a href="${base}places/">All states and metro areas</a> | <a href="${base}methodology/">Methodology</a></p>
+<ul>${states.map((s) => `<li><a href="${base}${statePath(s)}">${esc(s.name)}</a></li>`).join("")}</ul>`);
+}
+
+const METHODOLOGY = "Where Domapus gets its housing data, how often it updates, and how to read the map, the forecast and the price outliers.";
+
 // Serve a real methodology file for crawlers; its boot script skips map fetches.
 export function methodologyShell(indexHtml, base) {
   const url = `${SITE_ORIGIN}${base}methodology/`;
-  return indexHtml
-    .replace(/^[ \t]*<link [^>]*\bdata-map-preload\b[^>]*>\r?\n/gm, "")
-    .replace(/<title>[^<]*<\/title>/, "<title>Methodology | Domapus</title>")
-    .replace(/(<link rel="canonical" href=")[^"]*(")/, `$1${url}$2`)
-    .replace(/(<meta property="og:url" content=")[^"]*(")/, `$1${url}$2`);
+  const title = "Methodology | Domapus";
+  let html = indexHtml.replace(/^[ \t]*<link [^>]*\bdata-map-preload\b[^>]*>\r?\n/gm, "");
+  html = swap(html, /(<title>)[^<]*(<\/title>)/, title);
+  html = swap(html, /(<link rel="canonical" href=")[^"]*(")/, url);
+  html = swap(html, /(<meta property="og:url" content=")[^"]*(")/, url);
+  for (const tag of ['property="og:title"', 'name="twitter:title"']) {
+    html = swap(html, new RegExp(`(<meta ${tag}\\s+content=")[^"]*(")`), title);
+  }
+  for (const tag of ['name="description"', 'property="og:description"', 'name="twitter:description"']) {
+    html = swap(html, new RegExp(`(<meta ${tag}\\s+content=")[^"]*(")`), METHODOLOGY);
+  }
+  html = swap(html, /(<script\s+type="application\/ld\+json">)[^<]*(<\/script>)/, JSON.stringify({
+    "@context": "https://schema.org", "@type": "WebPage", name: "Methodology", description: METHODOLOGY, url,
+    isPartOf: { "@type": "WebApplication", name: "Domapus", url: SITE_ORIGIN + base },
+  }));
+  return boot(html, `<h1>Methodology</h1>
+<p>${METHODOLOGY}</p>
+<p><a href="${base}">Map</a> | <a href="${base}places/">All states and metro areas</a></p>`);
+}
+
+/** The app shell as a pull request preview serves it. */
+export function previewShell(html) {
+  const bare = html.replace(/<!-- Google Tag Manager[^]*?<!-- End Google Tag Manager -->\s*/, "")
+    .replace(/<!-- Google Tag Manager \(noscript\) -->\s*<noscript>[^]*?<\/noscript>\s*/, "");
+  if (/googletagmanager\.com\/(gtm|ns)/.test(bare)) throw new Error("the preview still loads Tag Manager");
+  return swap(bare, /(<head>)()/, `\n  ${NOINDEX}`);
 }
 
 /** Writes every page and sitemap.xml under outDir. Reads the committed snapshot and manifest. */
@@ -456,7 +520,7 @@ export async function writePages(outDir, base, dataDir = "public/data") {
     readFile(path.join(dataDir, "zip-data.json"), "utf8").then(JSON.parse),
     readFile(path.join(dataDir, "manifest.json"), "utf8").then(JSON.parse),
   ]);
-  const { pages, released } = buildPages(snapshot, manifest, base);
+  const { pages, states, released } = buildPages(snapshot, manifest, base);
   const writePage = async (rel, html) => {
     const dir = path.join(outDir, rel);
     await mkdir(dir, { recursive: true });
@@ -464,8 +528,9 @@ export async function writePages(outDir, base, dataDir = "public/data") {
   };
   for (const p of pages) await writePage(p.path, p.html);
   await writeFile(path.join(outDir, "sitemap.xml"), sitemap(pages, released, SITE_ORIGIN, base));
-  const shell = await readFile(path.join(outDir, "index.html"), "utf8");
+  const built = await readFile(path.join(outDir, "index.html"), "utf8");
+  const shell = isPreview(base) ? previewShell(built) : built;
+  await writePage("", homeShell(shell, base, states));
   await writePage("methodology", methodologyShell(shell, base));
   return pages.length;
 }
-

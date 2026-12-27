@@ -66,6 +66,8 @@
         });
       }
 
+      if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('embed');
+
       // Null tells consumers to fetch their own data.
       var mapless = /\/methodology\/?$/.test(location.pathname);
 
@@ -82,6 +84,17 @@
         : Promise.resolve(null);
     })();
   </script>
+
+  <!-- The static text in #root (scripts/build-pages.mjs) waits a second, so a normal load never flashes it. -->
+  <style>
+    @keyframes boot { from { visibility: hidden } }
+    .boot { max-width: 640px; margin: 48px auto; padding: 0 16px; font: 16px/1.6 system-ui, sans-serif; animation: boot 0s 1s both }
+    .boot h1 { font-size: 24px; font-weight: 700 }
+    .boot p { margin: 12px 0 }
+    .boot a { color: #2563eb; text-decoration: underline }
+    .boot ul { columns: 3 140px }
+    .embed .boot { display: none }
+  </style>
 
   <link rel="icon" href="%BASE_URL%Logo.svg" type="image/svg+xml" />
   <link rel="icon" href="%BASE_URL%favicon.ico" type="image/x-icon" />
