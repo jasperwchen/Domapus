@@ -6,13 +6,14 @@ import { Button } from "@/components/ui/button";
 import { TrendTriangle, TREND_UP_CLASS, TREND_DOWN_CLASS } from "./TrendTriangle";
 import { ZipData } from "./map/types";
 import type { ZipTable } from "@/lib/zip-table";
-import { formatChange, LISA_LABELS } from "./map/utils";
+import { certainty, formatChange, LISA_LABELS } from "./map/utils";
+import type { Manifest } from "@/lib/manifest";
 import { getStateName } from "@/lib/states";
 import { METRICS, METRIC_GROUPS, type MetricInfo } from "@/lib/metrics";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { formatRedfinWindow } from "@/lib/data-dates";
 import { useMetroPageUrl } from "@/lib/landing-pages";
-import { yoyNoise, noiseNote, uncertaintyFor } from "@/lib/change-noise";
+import { changeNote, missingReason, noSalesNote, oddValue, uncertaintyFor } from "@/lib/change-noise";
 import { isEmbed } from "@/lib/embed";
 import { loadHistory } from "@/lib/history";
 
@@ -24,6 +25,7 @@ interface SidebarProps {
   isOpen: boolean;
   zipData: ZipData | null;
   store: ZipTable | null;
+  manifest: Manifest | null;
   onClose: () => void;
   selectedMetric: string;
   mode: "detail" | "compare";
@@ -74,7 +76,7 @@ function useSidebarWidth(): [number, (px: number) => void] {
 }
 
 export function Sidebar({
-  isOpen, zipData, store, onClose,
+  isOpen, zipData, store, manifest, onClose,
   selectedMetric, mode, onModeChange, compareZip, onCompareZipChange,
 }: SidebarProps) {
   const isMobile = useIsMobile();
@@ -119,9 +121,11 @@ export function Sidebar({
               </div>
             }>
               <ZipComparison currentZip={zipData} compareZip={compareZip}
-                onCompareZipChange={onCompareZipChange} store={store} />
+                onCompareZipChange={onCompareZipChange} store={store} manifest={manifest} />
             </Suspense>
-          ) : <Details zipData={store?.get(zipData.zipCode) ?? zipData} selectedMetric={selectedMetric} />}
+          ) : (
+            <Details zipData={store?.get(zipData.zipCode) ?? zipData} selectedMetric={selectedMetric} manifest={manifest} />
+          )}
         </div>
 
         <div className="flex-none px-4 py-3 border-t border-dashboard-border bg-dashboard-panel">
@@ -201,7 +205,7 @@ function Header({
     zipData.city,
     zipData.state ? getStateName(zipData.state) : null,
   ].filter(Boolean).join(", ");
-  const county = zipData.county ? `${zipData.county} County` : null;
+  const { county } = zipData;
   const metroUrl = useMetroPageUrl(zipData.metro);
 
   return (
@@ -215,7 +219,7 @@ function Header({
               {zipData.zipCode}
             </h2>
             {comparing && (
-              <span className="text-[10px] uppercase tracking-wider font-bold text-primary">Comparing</span>
+              <span className="text-xs uppercase tracking-wider font-bold text-primary">Comparing</span>
             )}
           </div>
           {/* The live region is one line; around the whole panel it read out every metric. */}
@@ -249,9 +253,16 @@ function Header({
   );
 }
 
-function Details({ zipData, selectedMetric }: { zipData: ZipData; selectedMetric: string }) {
+interface PanelProps {
+  zipData: ZipData;
+  manifest: Manifest | null;
+}
+
+function Details({ zipData, selectedMetric, manifest }: PanelProps & { selectedMetric: string }) {
   const { zipCode } = zipData;
   const hero = METRICS[selectedMetric];
+  // A Redfin metric already says this in place of its number.
+  const noSales = selectedMetric.startsWith("zhvi") ? noSalesNote(manifest, zipData.state) : null;
 
   useEffect(() => {
     void loadHistory(zipCode);
@@ -259,33 +270,35 @@ function Details({ zipData, selectedMetric }: { zipData: ZipData; selectedMetric
 
   return (
     <>
-      {hero && <Hero zipData={zipData} metricKey={selectedMetric} />}
+      {hero && <Hero zipData={zipData} metricKey={selectedMetric} manifest={manifest} />}
 
       <section>
-        <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           History
         </h3>
         <div className="rounded-lg border border-border bg-card px-3.5 py-3">
-          <Suspense fallback={<div className="h-[190px] animate-pulse rounded-md bg-muted/40" aria-hidden />}>
-            <Sparkline zipCode={zipCode} />
+          <Suspense fallback={<div className="h-[296px] animate-pulse rounded-md bg-muted/40" aria-hidden />}>
+            <Sparkline zipCode={zipCode} metric={selectedMetric}
+              rangeHeld={manifest?.forecast?.backtest?.coverage?.empirical_quantiles?.["12"]} />
           </Suspense>
         </div>
       </section>
 
+      {noSales && <p className="text-xs text-muted-foreground">{noSales}</p>}
+
       {METRIC_GROUPS.map((group) => (
-        <MetricGroup key={group.id} group={group} zipData={zipData} highlight={selectedMetric} />
+        <MetricGroup key={group.id} group={group} zipData={zipData} manifest={manifest} highlight={selectedMetric} />
       ))}
     </>
   );
 }
 
-function Hero({ zipData, metricKey }: { zipData: ZipData; metricKey: string }) {
+function Hero({ zipData, metricKey, manifest }: PanelProps & { metricKey: string }) {
   const m = METRICS[metricKey];
   const value = zipData[m.key] as number | null | undefined;
-  const rse = uncertaintyFor(zipData, metricKey);
-  const displayValue = value !== undefined && (value === null || isNaN(value))
-    ? "n/a" : <MetricValue value={value} format={m.format} />;
-  const sales = zipData.homes_sold;
+  const odd = oddValue(manifest, zipData, metricKey);
+  const missing = value === null && odd === null;
+  const trust = value == null ? null : certainty(zipData, metricKey);
 
   const period = metricKey.startsWith("zhvi")
     ? "Zillow · monthly index"
@@ -293,47 +306,46 @@ function Hero({ zipData, metricKey }: { zipData: ZipData; metricKey: string }) {
 
   return (
     <div className="rounded-lg border border-border bg-card px-3.5 py-3">
-      <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{m.label}</p>
-      <p className="mt-0.5 text-3xl font-bold tabular-nums leading-none text-foreground">
-        {displayValue}
-      </p>
+      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{m.label}</p>
+      {missing ? (
+        <p className="mt-1 text-sm font-medium text-foreground">{missingReason(manifest, zipData, metricKey)}</p>
+      ) : (
+        <p className="mt-0.5 text-3xl font-bold tabular-nums leading-none text-foreground">
+          <MetricValue value={value} format={m.format} odd={odd} />
+        </p>
+      )}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         <MetricChange zipData={zipData} metric={m} suffix="MoM" />
         <MetricChange zipData={zipData} metric={m} suffix="YoY" />
       </div>
-      <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
+      <p className="mt-2 text-xs leading-snug text-muted-foreground">
         {period}
-        {rse !== null && (
-          sales === undefined ? <>{" · "}<MetricSkeleton /></> : sales !== null && (
-            <>
-              {" · "}±{(rse * 100).toFixed(1)}% on {sales.toLocaleString()}{" "}
-              {sales === 1 ? "sale" : "sales"}
-            </>
-          )
+        {trust && ` · ${trust}`}
+        {value != null && uncertaintyFor(zipData, metricKey) !== null && zipData.homes_sold === undefined && (
+          <>{" · "}<MetricSkeleton /></>
         )}
       </p>
       {typeof zipData.lisa === "number" && LISA_LABELS[zipData.lisa] && (
-        <p className="mt-1.5 text-[11px] font-medium text-foreground">{LISA_LABELS[zipData.lisa]}</p>
+        <p className="mt-1.5 text-xs font-medium text-foreground">{LISA_LABELS[zipData.lisa]}</p>
       )}
     </div>
   );
 }
 
-function MetricGroup({ group, zipData, highlight }: {
+function MetricGroup({ group, zipData, manifest, highlight }: PanelProps & {
   group: typeof METRIC_GROUPS[number];
-  zipData: ZipData;
   highlight: string;
 }) {
   const [open, setOpen] = useState(true);
 
-  const rows = metricRows(group.keys, zipData);
+  const rows = metricRows(group.keys, manifest, zipData);
 
   if (rows.length === 0) return null;
 
   return (
     <section>
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
-        className="flex w-full items-center gap-1.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground transition-colors">
+        className="flex w-full items-center gap-1.5 py-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground transition-colors">
         <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "" : "-rotate-90"}`}
           aria-hidden="true" />
         {group.label}
@@ -346,18 +358,18 @@ function MetricGroup({ group, zipData, highlight }: {
         <div className="rounded-lg border border-border bg-card divide-y divide-border/60">
           <div className="flex items-baseline gap-2 px-3 py-1">
             <span className="min-w-0 flex-1" aria-hidden="true" />
-            <span className="w-[88px] shrink-0 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="w-[88px] shrink-0 text-right text-xs font-semibold text-muted-foreground">
               vs last year
             </span>
           </div>
-          {rows.map(({ metric: m, value }) => (
+          {rows.map(({ metric: m, value, odd }) => (
             <div key={m.key}
               className={`flex items-baseline gap-2 px-3 py-2 ${m.key === highlight ? "bg-primary/5" : ""}`}>
               <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={m.label}>
                 {m.label}
               </span>
               <span className="shrink-0 text-sm font-semibold tabular-nums text-foreground">
-                <MetricValue value={value} format={m.format} />
+                <MetricValue value={value} format={m.format} odd={odd} />
               </span>
               <span className="w-[88px] shrink-0 text-right">
                 <MetricChange zipData={zipData} metric={m} suffix="YoY" compact />
@@ -382,18 +394,19 @@ function MetricChange({ zipData, metric, suffix, compact = false }: {
   if (value === undefined) return <MetricSkeleton />;
   const change = formatChange(value, suffix === "YoY" ? metric.yoyFormat : metric.momFormat);
   if (change.isZero) return null;
-  const noise = suffix === "YoY" ? yoyNoise(zipData, metric.key) : null;
-  const note = noise === null ? null : noiseNote(noise);
+  const note = suffix === "YoY" ? changeNote(zipData, metric.key) : null;
   const period = suffix === "YoY" ? "vs last year" : "vs last month";
+  // An arrow beside "0.0%" names a direction the number does not show.
+  const flat = parseFloat(change.formatted) === 0;
   const direction = change.isPositive ? TREND_UP_CLASS : TREND_DOWN_CLASS;
   return (
     <span
-      className={`inline-flex items-center gap-1 tabular-nums ${compact ? "text-[11px]" : "text-xs"} ${
-        noise !== null ? "text-muted-foreground" : direction
+      className={`inline-flex items-center gap-1 tabular-nums ${compact ? "text-xs" : "text-xs"} ${
+        flat || note !== null ? "text-muted-foreground" : direction
       }`}
       title={`${change.formatted} ${period}${note === null ? "" : `, ${note}`}`}
     >
-      <TrendTriangle up={change.isPositive} />
+      {!flat && <TrendTriangle up={change.isPositive} />}
       {change.formatted.replace(/^[+-]/, "")}
       {note !== null && <span className="sr-only">, {note}</span>}
       {!compact && <span className="ml-0.5 text-muted-foreground font-normal">{suffix}</span>}

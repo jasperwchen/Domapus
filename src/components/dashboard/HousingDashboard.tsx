@@ -20,7 +20,9 @@ import { formatPeriod, formatRedfinWindow } from "@/lib/data-dates";
 import { PAINTED_METRICS } from "@/lib/metrics";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 import { beginMetricSwitch } from "@/lib/perf";
-import { buildMetroIndex, metroBounds } from "@/lib/metros";
+import { metroBounds } from "@/lib/metros";
+import type { Place } from "@/lib/places";
+import type { ZipTable } from "@/lib/zip-table";
 import { track, trackOnce } from "@/lib/analytics";
 import { EmbedCredit } from "./Embed";
 import { isEmbed } from "@/lib/embed";
@@ -32,6 +34,7 @@ function readUrlParams(search: string) {
   const validMetric = rawMetric !== null && Object.prototype.hasOwnProperty.call(PAINTED_METRICS, rawMetric);
   return {
     zip: params.get("zip") || undefined,
+    compare: params.get("compare") || undefined,
     // A metric outside the painted registry must not label the fallback paint table.
     metric: validMetric ? rawMetric as MetricType : undefined,
     invalidMetric: rawMetric !== null && !validMetric,
@@ -65,6 +68,9 @@ function panelReducer(state: PanelState, { flyTo, keepSheet, ...updates }: Panel
   return { ...state, ...updates };
 }
 
+/** A ZIP from the address. The table reads "1e4" as a number, so check the text first. */
+const lookUp = (core: ZipTable, zip?: string) => zip && /^\d{1,5}$/.test(zip) ? core.get(zip) : null;
+
 function trackSelection(zip: ZipData, method: "map" | "search" | "link") {
   track("zip_select", { state: zip.state ?? undefined, metro: zip.metro ?? undefined, method });
 }
@@ -88,7 +94,10 @@ export function HousingDashboard() {
   const [selectedMetric, setSelectedMetric] = useState(initialMetric);
   const [panel, updatePanel] = useReducer(panelReducer, initialPanel);
   const { selectedZip, sheetZip, mode, compareZip, searchZip, searchTrigger, sidebarOpen } = panel;
-  const setCompareZip = useCallback((compareZip: ZipData | null) => updatePanel({ compareZip }), []);
+  const setCompareZip = useCallback((zip: ZipData | null) => {
+    updatePanel({ compareZip: zip });
+    setUrlState({ compare: zip?.zipCode });
+  }, [setUrlState]);
   const [isExportMode, setIsExportMode] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [detailsStarted, setDetailsStarted] = useState(false);
@@ -130,8 +139,8 @@ export function HousingDashboard() {
       trackOnce("embed_view", { metric: initialUrlState.metric ?? "zhvi", embed_host: host });
       return;
     }
-    const { zip, metric, lat, zoom } = initialUrlState;
-    const hasView = lat !== undefined || zoom !== undefined;
+    const { zip, metric, lat, zoom, bounds } = initialUrlState;
+    const hasView = lat !== undefined || zoom !== undefined || bounds !== undefined;
     if (zip || metric || hasView) {
       trackOnce("deep_link_open", { metric: metric ?? "zhvi", has_zip: !!zip, has_view: hasView });
     }
@@ -224,52 +233,43 @@ export function HousingDashboard() {
     const search = method === "search" ? { searchZip: zip.zipCode, flyTo: true } : {};
     if (!comparing && changed) trackSelection(zip, method);
     updatePanel({ ...choice, ...search });
-    if (!comparing) setUrlState({ zip: zip.zipCode, metric: selectedMetric });
+    setUrlState(comparing ? { compare: zip.zipCode } : { zip: zip.zipCode, metric: selectedMetric });
   }, [mode, selectedZip, selectedMetric, setUrlState]);
 
-  const metroIndex = useMemo(() => (core ? buildMetroIndex(core) : null), [core]);
-
-  // A fresh object per pick, so picking the same metro again refits the camera.
-  const handleMetroSearch = useCallback((metro: string | null) => {
-    const zips = metro && core ? metroIndex?.zipsOf.get(metro) : undefined;
-    if (!metro || !zips || !core) {
+  // A fresh object per pick, so picking the same place again refits the camera.
+  const handlePlaceSearch = useCallback((place: Place | null) => {
+    if (!place || !core) {
       setMetroHighlight(null);
       return;
     }
+    const { kind, name, zips } = place;
     hasUserInteractedRef.current = true;
-    track("search", { search_type: "metro", search_term: metro, found: true });
-    setMetroHighlight({ name: metro, zips, bounds: metroBounds(core, zips) });
-  }, [core, metroIndex]);
+    track("search", { search_type: kind, search_term: name, found: true });
+    setMetroHighlight({ name, zips, bounds: metroBounds(core, zips) });
+  }, [core]);
 
   const handleSearch = useCallback((zip: string) => {
     hasUserInteractedRef.current = true;
 
     const row = core?.get(zip);
-    if (core) track("search", { search_type: "zip", found: !!row });
+    track("search", { search_type: "zip", found: !!row });
     if (row) {
       handleZipSelect(row, "search");
       return;
     }
 
-    toast(
-      core
-        ? {
-            title: `No data for ZIP ${zip}`,
-            description:
-              "Check the code, or try a nearby one. Not every ZIP code has a housing market either source reports on.",
-          }
-        : {
-            title: "Still loading ZIP details",
-            description: "The map is ready but the data behind it is not. Try again in a moment.",
-          },
-    );
+    toast({
+      title: `No data for ZIP ${zip}`,
+      description:
+        "Check the code, or try a nearby one. Not every ZIP code has a housing market either source reports on.",
+    });
   }, [core, handleZipSelect]);
 
   // Clear outline and URL now, keeping sheet contents until its close animation ends.
   const handleSidebarClose = useCallback(() => {
     initialLoadRef.current = true;
     updatePanel({ ...closedPanel, ...detailMode, searchZip: "", keepSheet: isMobile });
-    setUrlState({ zip: undefined });
+    setUrlState({ zip: undefined, compare: undefined });
   }, [setUrlState, isMobile]);
 
   const handleSheetExited = useCallback(() => {
@@ -279,7 +279,8 @@ export function HousingDashboard() {
   const handleModeChange = useCallback((next: "detail" | "compare") => {
     updatePanel(next === "detail" ? detailMode : { mode: next });
     if (next === "compare") track("compare_open");
-  }, []);
+    else setUrlState({ compare: undefined });
+  }, [setUrlState]);
 
   const handleMetricChange = useCallback((metric: MetricType) => {
     if (metric !== selectedMetric) {
@@ -307,17 +308,18 @@ export function HousingDashboard() {
   useEffect(() => {
     if (initialLoadRef.current || !core) return;
     initialLoadRef.current = true;
-    const initialZip = navigationState.zip;
-    const row = initialZip && /^\d{1,5}$/.test(initialZip) ? core.get(initialZip) : null;
+    const { zip, compare, lat, zoom, bounds } = navigationState;
+    const row = lookUp(core, zip);
+    const other = row && lookUp(core, compare);
     if (row) {
       trackSelection(row, "link");
-      const flyTo = navigationState.lat === undefined && navigationState.zoom === undefined;
-      updatePanel({ ...selectedPanel(row), searchZip: flyTo ? row.zipCode : "", flyTo });
-      setUrlState({ zip: row.zipCode });
-    } else {
-      updatePanel({ ...closedPanel, searchZip: "" });
-      if (initialZip) setUrlState({ zip: undefined });
-    }
+      const flyTo = lat === undefined && zoom === undefined && !bounds;
+      updatePanel({
+        ...selectedPanel(row), ...(other && { mode: "compare", compareZip: other }),
+        searchZip: flyTo ? row.zipCode : "", flyTo,
+      });
+    } else updatePanel({ ...closedPanel, searchZip: "" });
+    if (zip || compare) setUrlState({ zip: row?.zipCode, compare: other?.zipCode });
   }, [core, navigationState, setUrlState]);
 
   // Viewport rows from real polygon bounds; a flat scan (~0.1 ms), no index.
@@ -340,7 +342,7 @@ export function HousingDashboard() {
     // Through the same debounced writer, so a pending write cannot put the old view back.
     // Before the interaction check: a shared link reset untouched kept its view in the URL.
     if (reset) {
-      setUrlState({ lat: undefined, lng: undefined, zoom: undefined }, true);
+      setUrlState({ lat: undefined, lng: undefined, zoom: undefined, bounds: undefined }, true);
       return;
     }
     if (!hasUserInteractedRef.current) return;
@@ -351,7 +353,7 @@ export function HousingDashboard() {
       lng: (bounds.getWest() + bounds.getEast()) / 2,
       zoom: Math.log2(360 / Math.abs(bounds.getEast() - bounds.getWest())),
     };
-    setUrlState({ lat: r(v.lat, 4), lng: r(v.lng, 4), zoom: r(v.zoom, 2) }, true);
+    setUrlState({ lat: r(v.lat, 4), lng: r(v.lng, 4), zoom: r(v.zoom, 2), bounds: undefined }, true);
   }, [recomputeVisible, setUrlState]);
 
   const handleUserInteraction = useCallback(() => {
@@ -405,10 +407,10 @@ export function HousingDashboard() {
   const totalOutliers = outlierCount(manifest);
   const zillow = selectedMetric.startsWith("zhvi");
   const source = zillow ? "Zillow" : "Redfin";
-  const { lng, lat, zoom } = initialUrlState;
+  const { lng, lat, zoom, bounds } = initialUrlState;
   const sidebar = (
     <Sidebar isOpen={sidebarOpen || (isMobile && !!sheetZip)} zipData={isMobile ? sheetZip : selectedZip}
-      store={store} onClose={handleSidebarClose} selectedMetric={selectedMetric}
+      store={store} manifest={manifest} onClose={handleSidebarClose} selectedMetric={selectedMetric}
       mode={mode} onModeChange={handleModeChange} compareZip={compareZip}
       onCompareZipChange={setCompareZip} />
   );
@@ -431,8 +433,8 @@ export function HousingDashboard() {
         onMetricMenuOpen={handleMetricMenuOpen}
         onSearch={handleSearch}
         onSearchSubmit={startDetails}
-        metros={metroIndex?.names}
-        onMetroSearch={handleMetroSearch}
+        store={core}
+        onPlaceSearch={handlePlaceSearch}
         hideMobileControls={isMobile && isExportMode}
       >
         <MapExport
@@ -472,14 +474,16 @@ export function HousingDashboard() {
         <div className="flex-1 relative">
           <div id="main-map" className="absolute inset-0 min-h-[400px]">
             <MapLibreMap selectedMetric={selectedMetric} onZipSelect={handleZipSelect}
-              selectedZip={sidebarOpen ? selectedZip?.zipCode : undefined} searchZip={searchZip}
+              selectedZip={sidebarOpen ? selectedZip?.zipCode : undefined}
+              comparedZip={sidebarOpen ? compareZip?.zipCode : undefined}
+              sheetOpen={isMobile && sidebarOpen} manifest={manifest} searchZip={searchZip}
               searchTrigger={searchTrigger} metroHighlight={metroHighlight} store={store} coreStore={core}
               onFullColour={startDetails} onMapClick={startDetails} isLoading={isLoading}
               loadingProgress={progress} classSource={classSource} onMapMove={handleMapMove}
               onZipTilesLoaded={refreshVisible} onUserInteraction={handleUserInteraction}
               showLisa={showLisa}
               initialCenter={lng !== undefined && lat !== undefined ? [lng, lat] : undefined}
-              initialZoom={zoom} navigationView={navigationView} />
+              initialZoom={zoom} initialBounds={bounds} navigationView={navigationView} />
           </div>
           {embed && (
             <EmbedCredit label={PAINTED_METRICS[selectedMetric]?.label ?? selectedMetric} source={source}
@@ -489,6 +493,7 @@ export function HousingDashboard() {
             <div className={`absolute ${isMobile ? 'top-4 left-4' : 'bottom-4 right-4'} ${isMobile ? 'w-auto' : 'w-64'} z-[10] pointer-events-auto`}>
               <Legend
                 selectedMetric={selectedMetric}
+                folded={isMobile && sidebarOpen}
                 breaks={classSource?.breaks ?? null}
                 autoScale={autoScale}
                 onAutoScaleChange={handleAutoScaleChange}

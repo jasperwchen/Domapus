@@ -493,7 +493,7 @@ export function ExportSidebar(props: ExportSidebarProps) {
                   <div className="order-5 col-span-4 md:order-none md:col-span-1 md:-mt-1 space-y-2 md:space-y-3">
                     {regionPicker}
                     {showCount && (
-                      <p className="text-[11px] leading-snug text-muted-foreground tabular-nums">
+                      <p className="text-xs leading-snug text-muted-foreground tabular-nums">
                         {withData.toLocaleString()} of {filteredData.length.toLocaleString()} ZIP codes report this metric
                       </p>
                     )}
@@ -506,7 +506,7 @@ export function ExportSidebar(props: ExportSidebarProps) {
                     scale disabled={!scaleEnabled} options={{ national: "National", region: areaWord }} />
                 </Section>
                 {wantsAreaScale && !areaCut && (
-                  <p className="order-6 col-span-4 md:order-none md:col-span-1 md:-mt-2.5 text-[11px] leading-snug text-muted-foreground">{scaleNote}</p>
+                  <p className="order-6 col-span-4 md:order-none md:col-span-1 md:-mt-2.5 text-xs leading-snug text-muted-foreground">{scaleNote}</p>
                 )}
 
                 <Section icon={Settings2} title="Customization" short="Options">
@@ -528,7 +528,7 @@ export function ExportSidebar(props: ExportSidebarProps) {
                       );
                     })}
                     {!citiesAllowed && (
-                      <p className="hidden md:block text-[11px] leading-snug text-muted-foreground pl-6">
+                      <p className="hidden md:block text-xs leading-snug text-muted-foreground pl-6">
                         Unavailable at national scale
                       </p>
                     )}

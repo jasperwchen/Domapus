@@ -1,31 +1,51 @@
 import { describe, expect, it } from "vitest";
-import { differenceNoise, yoyNoise } from "../change-noise";
+import { changeNote, gapNote, missingReason, noSalesNote, oddValue, thinSample } from "../change-noise";
+import { METRICS } from "../metrics";
+import type { Manifest } from "../manifest";
 import { makeZip } from "@/test/zip-data";
 
-describe("yoyNoise", () => {
-  const sale = { median_sale_price: 500_000, msp_rse: 0.1, homes_sold_yoy: 0 };
-  const dom = { median_dom: 40, dom_rse: 0.2, homes_sold_yoy: 0 };
+const manifest = {
+  redfin: { odd_values: { median_dom: { 55713: 6916 } } }, coverage: { no_sales_states: ["LA"] },
+} as unknown as Manifest;
 
+describe("which changes turn grey", () => {
   it.each([
-    ["price up 20%, sales flat", "median_sale_price", { ...sale, median_sale_price_yoy: 20 },
-      expect.closeTo(0.2828, 3)],
-    ["price up 35%, sales doubled", "median_sale_price",
-      { ...sale, median_sale_price_yoy: 35, homes_sold_yoy: 100 }, expect.closeTo(0.3464, 3)],
-    ["days on market up 10 days", "median_dom", { ...dom, median_dom_yoy: 10 }, expect.any(Number)],
-    ["price outside the band", "median_sale_price", { ...sale, median_sale_price_yoy: 40 }, null],
-    ["days outside the band", "median_dom", { ...dom, median_dom_yoy: 30 }, null],
-    ["metric without a model", "zhvi", { zhvi: 1, zhvi_yoy: 0.1, msp_rse: 0.5 }, null],
-    ["missing error estimate", "median_sale_price",
-      { ...sale, msp_rse: null, median_sale_price_yoy: 1 }, null],
-    ["zero prior days", "median_dom", { median_dom: 5, dom_rse: 0.2, median_dom_yoy: 5 }, null],
-  ] as const)("evaluates YoY noise for %s", (_case, metric, zip, expected) => {
-    expect(yoyNoise(makeZip(zip), metric)).toEqual(expected);
+    ["two sales now", "median_sale_price", { homes_sold: 2, homes_sold_yoy: -90 }, "based on fewer than 3 sales"],
+    ["twelve now, two a year ago", "median_dom", { homes_sold: 12, homes_sold_yoy: 500 }, "based on fewer than 3 sales"],
+    ["three now and a year ago", "median_sale_price", { homes_sold: 3, homes_sold_yoy: 0 }, null],
+    ["a list price, judged by new listings", "median_list_price",
+      { new_listings: 1, homes_sold: 40 }, "based on fewer than 3 new listings"],
+    ["a count, judged by itself", "active_listings", { active_listings: 2 }, "based on fewer than 3 active listings"],
+    ["last year's count unknown", "median_sale_price", { homes_sold: 9 }, null],
+    ["Zillow's index", "zhvi", { homes_sold: 1 }, null],
+  ] as const)("%s", (_case, metric, zip, expected) => {
+    expect(changeNote(makeZip(zip), metric)).toBe(expected);
+  });
+
+  it("covers every metric but Zillow's, and either ZIP of a pair", () => {
+    const bare = makeZip({ homes_sold: 1, new_listings: 1, pending_sales: 1, active_listings: 1, inventory: 1 });
+    const free = Object.keys(METRICS).filter(metric => thinSample(bare, metric) === null);
+    expect(free).toEqual(["zhvi"]);
+    const busy = makeZip({ homes_sold: 80 });
+    expect(gapNote(busy, bare, "median_sale_price")).toBe("based on fewer than 3 sales");
+    expect(gapNote(busy, busy, "median_sale_price")).toBeNull();
   });
 });
 
-it("combines both ZIPs' errors to evaluate a gap", () => {
-  const a = makeZip({ median_sale_price: 400_000, msp_rse: 0.1 });
-  const gap = (price: number) => differenceNoise(a, { ...a, median_sale_price: price }, "median_sale_price");
-  expect(gap(480_000)).toBeCloseTo(0.2828, 3);
-  expect(gap(600_000)).toBeNull();
+describe("numbers that are missing or unusable", () => {
+  it("says why a value is missing", () => {
+    const reason = (zip: Parameters<typeof makeZip>[0], metric: string) => missingReason(manifest, makeZip(zip), metric);
+    expect(reason({}, "zhvi")).toBe("No Zillow estimate");
+    expect(reason({ state: "TX" }, "median_sale_price")).toBe("No sales reported");
+    expect(reason({ state: "TX", homes_sold: 4 }, "median_dom")).toBe("Not reported by Redfin");
+    expect(reason({ state: "LA" }, "median_sale_price"))
+      .toBe("Redfin does not currently publish sales data for Louisiana.");
+  });
+
+  it("works with a release that has neither list", () => {
+    const old = { redfin: {}, coverage: {} } as unknown as Manifest;
+    const zip = makeZip({ zipCode: "55713", state: "LA" });
+    expect([oddValue(old, zip, "median_dom"), noSalesNote(old, "LA")]).toEqual([null, null]);
+    expect([oddValue(manifest, zip, "median_dom"), oddValue(manifest, zip, "median_ppsf")]).toEqual([6916, null]);
+  });
 });

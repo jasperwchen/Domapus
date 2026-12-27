@@ -12,3 +12,13 @@ it("restores valid coordinates and rejects zoom outside the supported range", ()
   expect(parseView(new URLSearchParams("lat=40&lng=-75&zoom=99")))
     .toEqual({ lat: 40, lng: -75, zoom: undefined });
 });
+it.each([
+  ["bounds=-105.5,39.2,-104,40.1", [[-105.5, 39.2], [-104, 40.1]]],
+  ["bounds=-105.5,39.2,-104,40.1&lat=40&lng=-75", undefined],
+  ["bounds=-104,39.2,-105.5,40.1", undefined],
+  ["bounds=-105.5,39.2,-104", undefined],
+  ["bounds=-105.5,39.2,-104,x", undefined],
+  ["bounds=", undefined],
+])("fits the area a landing page names, unless the link has its own view: %s", (query, bounds) => {
+  expect(parseView(new URLSearchParams(query)).bounds).toEqual(bounds);
+});

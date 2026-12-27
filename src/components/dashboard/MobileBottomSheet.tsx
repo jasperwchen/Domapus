@@ -14,7 +14,8 @@ interface MobileBottomSheetProps {
 }
 
 const SNAP_CLOSED = 0;
-const SNAP_PEEK = 48;
+/** Percent of the space under the top bar the sheet takes when it opens. */
+export const SNAP_PEEK = 48;
 const SNAP_FULL = 100;
 const VELOCITY_THRESHOLD = 0.5;
 const DRAG_THRESHOLD = 10;

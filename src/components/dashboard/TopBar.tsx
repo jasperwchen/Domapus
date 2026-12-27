@@ -7,6 +7,8 @@ import { SearchBox } from "./SearchBox";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { trackError } from "@/lib/analytics";
 import { useMapPresence } from "@/lib/map-presence";
+import type { Place } from "@/lib/places";
+import type { ZipTable } from "@/lib/zip-table";
 import { fetchDataDates, formatPeriod, formatPeriodDay, formatRedfinWindow, stalePeriod, EMPTY_DATA_DATES, type DataDates } from "@/lib/data-dates";
 
 const GithubIcon = ({ className }: { className?: string }) => (
@@ -55,6 +57,8 @@ export function TopBarShell({
   // Carry the query string so returning from methodology restores the map view.
   const { search } = useLocation();
   const { alive } = useMapPresence();
+  // Methodology has its own heading, and a page takes one.
+  const Wordmark = page === "methodology" ? "p" : "h1";
   const headerRef = useRef<HTMLElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
 
@@ -87,9 +91,9 @@ export function TopBarShell({
           <img src={`${BASE_PATH}Logo.svg`} alt="Domapus Logo" width="40" height="40"
             className="w-8 h-8 sm:w-9 sm:h-9 flex-shrink-0" />
           <div className="flex flex-col font-logo min-w-0">
-            <h1 className="text-base font-bold text-dashboard-text-primary leading-tight truncate">
+            <Wordmark className="text-base font-bold text-dashboard-text-primary leading-tight truncate">
               Domapus
-            </h1>
+            </Wordmark>
             <p className="text-xs text-dashboard-text-secondary leading-tight truncate hidden sm:block">
               {/* Never change this text, on any page. */}
               Housing Market Analysis
@@ -181,15 +185,15 @@ interface TopBarProps {
   onMetricMenuOpen?: () => void;
   onSearch: (zipCode: string, trigger: number) => void;
   onSearchSubmit?: () => void;
-  metros?: readonly string[];
-  onMetroSearch?: (metro: string | null) => void;
+  store: ZipTable | null;
+  onPlaceSearch?: (place: Place | null) => void;
   hideMobileControls?: boolean;
   children?: React.ReactNode; // Optional buttons like <MapExport />
 }
 
 export function TopBar({
   selectedMetric, onMetricChange, onMetricMenuOpen, onSearch, onSearchSubmit,
-  metros, onMetroSearch, hideMobileControls = false, children, dates,
+  store, onPlaceSearch, hideMobileControls = false, children, dates,
 }: TopBarProps) {
   const isMobile = useIsMobile();
   const [fetchedDates, setDataDates] = useState<DataDates>(EMPTY_DATA_DATES);
@@ -228,8 +232,8 @@ export function TopBar({
       onOpen={onMetricMenuOpen} />
   );
   const searchBox = (
-    <SearchBox onSearch={onSearch} onSearchSubmit={onSearchSubmit} metros={metros}
-      onMetroSearch={onMetroSearch} dropUp={isMobile} />
+    <SearchBox onSearch={onSearch} onSearchSubmit={onSearchSubmit} store={store}
+      onPlaceSearch={onPlaceSearch} dropUp={isMobile} />
   );
   return (
     <>
@@ -238,7 +242,7 @@ export function TopBar({
         actions={
           <>
             {!isMobile && (
-              // 296px shows the whole placeholder beside the Search button.
+              // 296px shows a typical place name beside the Search button.
               <div data-top-bar-search className="w-full max-w-[296px] min-w-[104px] flex-shrink">
                 {searchBox}
               </div>

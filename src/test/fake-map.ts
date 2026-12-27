@@ -30,6 +30,8 @@ export class FakeMap {
     this.state.set(id, { ...this.state.get(id), ...value });
   });
   flyTo = vi.fn();
+  easeTo = vi.fn();
+  project = vi.fn(() => ({ x: 0, y: 0 }));
   jumpTo = vi.fn();
   fitBounds = vi.fn();
   paintWrites = vi.fn();

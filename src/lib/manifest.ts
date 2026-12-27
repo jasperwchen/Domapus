@@ -17,7 +17,11 @@ export interface Manifest {
   release_id?: string;
   generated_utc: string;
   classes: number;
-  redfin: { period_end: string | null; period_begin: string | null; vintage: string };
+  redfin: {
+    period_end: string | null; period_begin: string | null; vintage: string;
+    /** metric -> ZIP -> a level too extreme to use, kept only to be shown. */
+    odd_values?: Record<string, Record<string, number>>;
+  };
   zhvi: { period_end: string | null };
   assets: { paint: Record<string, PaintAsset>; snapshot: string; history?: string };
   /** `break_gate`: `rankable` for estimates, `all_reporting` for exact counts. */
@@ -39,12 +43,16 @@ export interface Manifest {
     redfin_only?: number;
     zhvi_only?: number;
     no_data?: number;
+    /** States Redfin publishes no sales for. */
+    no_sales_states?: string[];
   } & Record<string, unknown>;
   spatial?: {
     /** LISA class -> ZIP count (`ns`, `HH`, `LL`, `LH`, `HL`). */
     class_counts?: Record<string, number>;
   } & Record<string, unknown>;
-  forecast?: Record<string, unknown>;
+  forecast?: {
+    backtest?: { coverage?: { empirical_quantiles?: Record<string, number> } } & Record<string, unknown>;
+  } & Record<string, unknown>;
 }
 
 /** LH + HL outlier count, or null when the spatial stage did not run. */

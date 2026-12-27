@@ -41,12 +41,12 @@ vi.mock("@/hooks/use-toast", () => ({ toast: m.toast }));
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => m.isMobile }));
 vi.mock("../MapLibreMap", () => ({
   MapLibreMap: ({
-    classSource, onMapMove, selectedZip, searchZip, searchTrigger, onZipSelect,
+    classSource, onMapMove, selectedZip, comparedZip, initialBounds, searchZip, searchTrigger, onZipSelect,
     navigationView, onFullColour, onMapClick, store,
   }: ComponentProps<typeof import("../MapLibreMap").MapLibreMap>) => (
     <div data-testid="map" data-painted={classSource ? "yes" : "no"}
       data-hover-ready={!!store} data-viewport={!!(classSource as { viewport?: boolean } | null)?.viewport}
-      data-selected={selectedZip ?? ""} data-search={searchZip} data-trigger={searchTrigger}
+      data-selected={selectedZip ?? ""} data-compared={comparedZip ?? ""} data-bounds={JSON.stringify(initialBounds)} data-search={searchZip} data-trigger={searchTrigger}
       data-navigation={JSON.stringify(navigationView)}>
       <button onClick={onFullColour}>full colour</button>
       <button onClick={onMapClick}>click map</button>
@@ -67,12 +67,12 @@ vi.mock("../MapLibreMap", () => ({
 }));
 vi.mock("../TopBar", () => ({
   TopBar: ({
-    selectedMetric, onMetricChange, onSearch, onSearchSubmit, metros, children,
+    selectedMetric, onMetricChange, onSearch, onSearchSubmit, store, children,
   }: ComponentProps<typeof import("../TopBar").TopBar>) => (
     <div>
       <span data-testid="metric">{selectedMetric}</span>
       <button onClick={() => onMetricChange("median_sale_price")}>switch</button>
-      <SearchBox onSearch={onSearch} onSearchSubmit={onSearchSubmit} metros={metros} />
+      <SearchBox onSearch={onSearch} onSearchSubmit={onSearchSubmit} store={store} />
       {children}
     </div>
   ),
@@ -152,7 +152,7 @@ const legacySnapshot = {
 };
 
 function search(zip: string) {
-  fireEvent.change(screen.getByRole("combobox", { name: "Search for ZIP Code or Metro" }), { target: { value: zip } });
+  fireEvent.change(screen.getByRole("combobox", { name: /^Search by ZIP/ }), { target: { value: zip } });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
 }
 
@@ -338,9 +338,40 @@ describe("HousingDashboard", () => {
       choose(zip);
       expectSelection("10001");
       expect(details().dataset.compare).toBe(zip);
+      expect(map().dataset.compared).toBe(zip);
+      expect(new URLSearchParams(address()).get("compare")).toBe(zip);
     }
     click("toggle compare");
     expectSelection("10001");
+    expect(map().dataset.compared).toBe("");
+    expect(address()).not.toContain("compare=");
+  });
+
+  it("opens a shared comparison, and drops a second ZIP it cannot find", async () => {
+    await mountWithSnapshot("?zip=10001&compare=90210");
+    await waitFor(() => expectSelection("10001"));
+    expect(details().dataset).toMatchObject({ mode: "compare", compare: "90210" });
+    expect(map().dataset.compared).toBe("90210");
+    click("close details");
+    expect(address()).toBe("");
+  });
+
+  it.each(["99999", "1e4"])("opens the first ZIP alone when the second is %s", async other => {
+    await mountWithSnapshot(`?zip=10001&compare=${other}`);
+    await waitFor(() => expectSelection("10001"));
+    expect(details().dataset.mode).toBe("detail");
+    expect(address()).toBe("?zip=10001");
+  });
+
+  it("fits the area a landing page names until the map is moved", async () => {
+    await showSnapshot("?metric=zhvi&bounds=-105.5,39.2,-104,40.1");
+    expect(JSON.parse(map().dataset.bounds!)).toEqual([[-105.5, 39.2], [-104, 40.1]]);
+    clickZip("10001");
+    expect(address()).toContain("bounds=");
+    vi.useFakeTimers();
+    click("pan map");
+    act(() => vi.advanceTimersByTime(600));
+    expect(address()).toBe("?metric=zhvi&zip=10001&lat=40&lng=-75&zoom=8");
   });
 
   it.each([false, true])("clears selection on close and cannot restore it through a delayed pan (mobile=%s)", async mobile => {
@@ -390,12 +421,17 @@ describe("HousingDashboard", () => {
     expectClosedDetails();
   });
 
-  it("does not write a failed search to the URL before details load", async () => {
+  it("runs a search made before the details load once they do", async () => {
+    let resolve!: (value: typeof legacySnapshot) => void;
+    m.processData.mockReturnValue(new Promise(r => { resolve = r; }));
     await mount("?metric=zhvi");
     search("00501");
     expect(address()).toBe("?metric=zhvi");
-    expect(map().dataset.search).toBe("");
-    expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Still loading ZIP details" }));
+    await waitFor(() => expect(m.processData).toHaveBeenCalled());
+    await act(async () => { resolve(legacySnapshot); });
+    expectSelection("00501");
+    expect(map().dataset.search).toBe("00501");
+    expect(m.toast).not.toHaveBeenCalled();
   });
 
   it("does not reopen a closed ZIP when the dashboard remounts without that URL parameter", async () => {

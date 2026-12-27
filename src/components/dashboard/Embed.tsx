@@ -28,7 +28,7 @@ export function EmbedSection({ metric }: { metric: string }) {
         <Code2 className="h-3.5 w-3.5 shrink-0" />
         <span>Embed</span>
       </div>
-      <p className="text-[11px] leading-snug text-muted-foreground">
+      <p className="text-xs leading-snug text-muted-foreground">
         Put the live map on your own page. It opens on the metric and view the main map has now.
       </p>
       <Button type="button" variant="outline" size="sm" onClick={copy} className="w-full">

@@ -5,16 +5,29 @@ import { useEffect, useMemo, useState } from "react";
 import { forecastBand, levelsOf, loadHistory, type HistoryResult } from "@/lib/history";
 
 const SERIES = [
-  { key: "zhvi", label: "Typical value", cadence: "Zillow · monthly index", axis: "months", money: true },
+  { key: "zhvi", label: "Home value", cadence: "Zillow · monthly index", axis: "months", money: true },
   { key: "msp", label: "Sale price", cadence: "Redfin · 3-month window", axis: "periods", money: true },
   { key: "hs", label: "Homes sold", cadence: "Redfin · 3-month window", axis: "periods", money: false },
 ] as const;
 type Series = typeof SERIES[number];
 type SeriesKey = Series["key"];
 
+/** The series to open on. A metric with no history of its own opens on the first. */
+const SERIES_OF: Record<string, SeriesKey> = { zhvi: "zhvi", median_sale_price: "msp", homes_sold: "hs" };
+
+const RANGES = [
+  { label: "1 year", months: 12 },
+  { label: "5 years", months: 60 },
+  { label: "All", months: Infinity },
+] as const;
+
+/** Zillow months a ZIP needs before the pipeline forecasts it. */
+const FORECAST_MONTHS = 24;
+
 const W = 340;
-const H = 178;
-const PAD = { l: 36, r: 10, t: 18, b: 22 };
+const H = 184;
+const PAD = { l: 44, r: 10, t: 20, b: 24 };
+const FONT = 11.5;
 const PLOT_W = W - PAD.l - PAD.r;
 const PLOT_H = H - PAD.t - PAD.b;
 
@@ -44,10 +57,20 @@ function monthsAfter(iso: string, h: number): string {
   return `${MONTHS[((m % 12) + 12) % 12]} ${y + Math.floor(m / 12)}`;
 }
 
-export function Sparkline({ zipCode }: { zipCode: string }) {
+interface SparklineProps {
+  zipCode: string;
+  metric: string;
+  /** Share of past tests in which the 80% range held the value 12 months on. */
+  rangeHeld?: number;
+}
+
+export function Sparkline({ zipCode, metric, rangeHeld }: SparklineProps) {
   const [data, setData] = useState<HistoryResult | null | undefined>();
-  const [series, setSeries] = useState<SeriesKey>("zhvi");
+  const [series, setSeries] = useState<SeriesKey>(SERIES_OF[metric] ?? "zhvi");
   const [levelIdx, setLevelIdx] = useState(1); // 0.80, the nominal band
+  const [months, setMonths] = useState<number>(Infinity);
+
+  useEffect(() => { setSeries(SERIES_OF[metric] ?? "zhvi"); }, [metric]);
 
   useEffect(() => {
     let live = true;
@@ -59,7 +82,7 @@ export function Sparkline({ zipCode }: { zipCode: string }) {
     return () => { live = false; };
   }, [zipCode]);
 
-  if (data === undefined) return <div className="h-[190px] animate-pulse rounded-md bg-muted/40" aria-hidden />;
+  if (data === undefined) return <div className="h-[296px] animate-pulse rounded-md bg-muted/40" aria-hidden />;
   if (!data) {
     return (
       <p className="text-xs text-muted-foreground">
@@ -67,17 +90,23 @@ export function Sparkline({ zipCode }: { zipCode: string }) {
       </p>
     );
   }
-  return <Chart data={data} series={series} onSeries={setSeries} levelIdx={levelIdx} onLevel={setLevelIdx} />;
+  return (
+    <Chart data={data} series={series} onSeries={setSeries} levelIdx={levelIdx} onLevel={setLevelIdx}
+      months={months} onMonths={setMonths} rangeHeld={rangeHeld} />
+  );
 }
 
 function Chart({
-  data, series, onSeries, levelIdx, onLevel,
+  data, series, onSeries, levelIdx, onLevel, months, onMonths, rangeHeld,
 }: {
   data: HistoryResult;
   series: SeriesKey;
   onSeries: (s: SeriesKey) => void;
   levelIdx: number;
   onLevel: (i: number) => void;
+  months: number;
+  onMonths: (months: number) => void;
+  rangeHeld?: number;
 }) {
   const { index, series: hist } = data;
   const available = SERIES.filter(s => hist[s.key]?.some(v => v != null));
@@ -89,13 +118,13 @@ function Chart({
   const [cursor, setCursor] = useState<number | null>(null);
 
   const geom = useMemo(
-    () => buildGeometry(data, meta, level),
-    [data, meta, level],
+    () => buildGeometry(data, meta, level, months),
+    [data, meta, level, months],
   );
 
   // A pointer that lands on a series with no forecast must not keep an index
   // that only existed on the previous one.
-  useEffect(() => { setCursor(null); }, [meta.key]);
+  useEffect(() => { setCursor(null); }, [meta.key, months]);
 
   if (!geom) {
     return <p className="text-xs text-muted-foreground">No {meta.label.toLowerCase()} history for this ZIP.</p>;
@@ -103,6 +132,19 @@ function Chart({
 
   const note = index.notes?.[meta.key];
   const hover = cursor === null ? null : geom.marks[cursor];
+  const observed = geom.marks.filter(mark => !mark.forecast).length;
+  const tooNew = meta.key === "zhvi" && !geom.band && geom.total < FORECAST_MONTHS;
+
+  const onKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
+    const at = cursor ?? observed - 1;
+    const to: Record<string, number> = {
+      ArrowLeft: at - 1, ArrowDown: at - 1, ArrowRight: at + 1, ArrowUp: at + 1,
+      PageDown: at - 12, PageUp: at + 12, Home: 0, End: geom.marks.length - 1,
+    };
+    if (!Object.prototype.hasOwnProperty.call(to, e.key)) return;
+    e.preventDefault();
+    setCursor(Math.max(0, Math.min(geom.marks.length - 1, to[e.key])));
+  };
 
   // Snap by date alone so steep lines remain easy to read with mouse or touch.
   const onPointer = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -121,38 +163,28 @@ function Chart({
     <div className="space-y-2">
       <div className="flex flex-wrap gap-1">
         {available.map((s) => (
-          <button
-            key={s.key}
-            type="button"
-            onClick={() => onSeries(s.key)}
-            aria-pressed={s.key === meta.key}
-            className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-              s.key === meta.key
-                ? "bg-primary text-primary-foreground"
-                : "bg-muted text-muted-foreground hover:bg-muted/70"
-            }`}
-          >
+          <ChoiceButton key={s.key} active={s.key === meta.key} onClick={() => onSeries(s.key)}>
             {s.label}
-          </button>
+          </ChoiceButton>
         ))}
       </div>
 
       {/* Reserve readout height so pointer movement does not shift the chart. */}
       <div className="flex h-8 items-baseline justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[11px] leading-tight text-muted-foreground">
+          <p className="text-xs leading-tight text-muted-foreground">
             {hover ? hover.label : meta.cadence}
             {hover?.forecast && " · forecast"}
           </p>
           <p className="text-sm font-semibold leading-tight tabular-nums text-foreground">
             {fmtFull(hover?.v ?? geom.last, meta.money)}
-            {!hover && <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">
+            {!hover && <span className="ml-1.5 text-xs font-normal text-muted-foreground">
               {geom.lastLabel}
             </span>}
           </p>
         </div>
         {hover?.forecast && hover.lo != null && hover.hi != null && (
-          <p className="shrink-0 text-right text-[11px] leading-tight tabular-nums text-muted-foreground">
+          <p className="shrink-0 text-right text-xs leading-tight tabular-nums text-muted-foreground">
             {coverage}% range
             <br />
             {fmt(hover.lo, meta.money)} to {fmt(hover.hi, meta.money)}
@@ -162,8 +194,15 @@ function Chart({
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="w-full touch-none"
-        role="img"
+        className="w-full touch-none rounded outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        role="slider"
+        tabIndex={0}
+        aria-valuemin={0}
+        aria-valuemax={geom.marks.length - 1}
+        aria-valuenow={cursor ?? observed - 1}
+        aria-valuetext={`${hover?.label ?? geom.lastLabel}${hover?.forecast ? ", forecast" : ""}: ${fmtFull(hover?.v ?? geom.last, meta.money)}`}
+        onKeyDown={onKeyDown}
+        onBlur={() => setCursor(null)}
         onPointerMove={onPointer}
         onPointerDown={onPointer}
         onPointerLeave={() => setCursor(null)}
@@ -175,8 +214,8 @@ function Chart({
           <g key={t.v}>
             <line x1={PAD.l} x2={W - PAD.r} y1={t.y} y2={t.y} className="stroke-border" strokeWidth={0.5}
               strokeDasharray="2 3" />
-            <text x={PAD.l - 5} y={t.y + 3} textAnchor="end" className="fill-muted-foreground"
-              fontSize={8.5}>
+            <text x={PAD.l - 5} y={t.y + 4} textAnchor="end" className="fill-muted-foreground"
+              fontSize={FONT}>
               {fmt(t.v, meta.money)}
             </text>
           </g>
@@ -187,8 +226,9 @@ function Chart({
             <rect x={geom.forecastX} y={PAD.t} width={W - PAD.r - geom.forecastX} height={PLOT_H}
               className="fill-muted/40" />
             <VerticalLine x={geom.forecastX} className="stroke-muted-foreground/50" strokeWidth={0.75} />
-            <text x={geom.forecastX + 3} y={PAD.t + 7} className="fill-muted-foreground" fontSize={8}>
-              forecast →
+            {/* Above the plot and against its right edge, where a narrow forecast cannot clip it. */}
+            <text x={W - PAD.r} y={PAD.t - 7} textAnchor="end" className="fill-muted-foreground" fontSize={FONT}>
+              Forecast
             </text>
           </>
         )}
@@ -211,8 +251,8 @@ function Chart({
         <line x1={PAD.l} x2={W - PAD.r} y1={PAD.t + PLOT_H} y2={PAD.t + PLOT_H} className="stroke-border"
           strokeWidth={1} />
         {geom.xTicks.map((t) => (
-          <text key={t.label + t.x} x={t.x} y={H - 6} textAnchor="middle"
-            className="fill-muted-foreground" fontSize={8.5}>
+          <text key={t.label + t.x} x={t.x} y={H - 6} textAnchor={t.x > W - PAD.r - 24 ? "end" : "middle"}
+            className="fill-muted-foreground" fontSize={FONT}>
             {t.label}
           </text>
         ))}
@@ -226,29 +266,52 @@ function Chart({
         )}
       </svg>
 
-      {geom.band && levels.length > 1 && (
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-[10px] leading-snug text-muted-foreground">
-            12-month forecast of the Zillow index, not of the sale price. The band is
-            calibrated to the selected target coverage; measured coverage can differ.
-          </p>
-          <label className="flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">
-            <span className="sr-only">Forecast confidence level</span>
-            <select value={selectedLevel}
-              onChange={(e) => onLevel(Number(e.target.value))}
-              className="rounded border border-border bg-card px-1 py-0.5 text-[10px] tabular-nums">
-              {levels.map((l, i) => (
-                <option key={l} value={i}>{Math.round(Number(l) * 100)}% band</option>
-              ))}
-            </select>
-          </label>
-        </div>
+      <div className="flex items-center gap-1">
+        {RANGES.map(range => (
+          <ChoiceButton key={range.label} active={range.months === months} onClick={() => onMonths(range.months)}>
+            {range.label}
+          </ChoiceButton>
+        ))}
+        {geom.band && levels.length > 1 && (
+          <select value={selectedLevel} aria-label="Forecast range"
+            onChange={(e) => onLevel(Number(e.target.value))}
+            className="ml-auto rounded border border-border bg-card px-1 py-1 text-xs tabular-nums text-muted-foreground">
+            {levels.map((l, i) => (
+              <option key={l} value={i}>{Math.round(Number(l) * 100)}% range</option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {geom.band && (
+        <p className="text-xs leading-snug text-muted-foreground">
+          The forecast covers Zillow&rsquo;s home value, not sale prices.
+          {rangeHeld !== undefined && ` In past tests, the 80% range held the actual value one year later ${Math.round(rangeHeld * 100)}% of the time.`}
+        </p>
+      )}
+      {tooNew && (
+        <p className="text-xs leading-snug text-muted-foreground">
+          No forecast: it needs at least {FORECAST_MONTHS} months of Zillow data.
+        </p>
       )}
 
       {note?.note && (
-        <p className="text-[10px] leading-snug text-amber-700 dark:text-amber-500">{note.note}</p>
+        <p className="text-xs leading-snug text-amber-700 dark:text-amber-500">{note.note}</p>
       )}
     </div>
+  );
+}
+
+function ChoiceButton({ active, onClick, children }: {
+  active: boolean; onClick: () => void; children: React.ReactNode;
+}) {
+  return (
+    <button type="button" onClick={onClick} aria-pressed={active}
+      className={`rounded px-2 py-1 text-xs font-medium transition-colors ${
+        active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-muted/70"
+      }`}>
+      {children}
+    </button>
   );
 }
 
@@ -268,16 +331,18 @@ interface Mark {
   hi?: number;
 }
 
-function buildGeometry({ index, series: hist }: HistoryResult, meta: Series, level: string) {
+function buildGeometry({ index, series: hist }: HistoryResult, meta: Series, level: string, months: number) {
   const series = meta.key;
   const values = hist[series];
   const axis = meta.axis === "months" ? index.zhvi_months : index.periods;
   if (!values || values.length !== axis.length) return null;
 
-  const present = values
+  const all = values
     .map((v, i) => [i, v] as const)
     .filter((p): p is readonly [number, number] => p[1] != null);
-  if (present.length < 2) return null;
+  if (all.length < 2) return null;
+  const recent = all.filter(([i]) => i >= all[all.length - 1][0] - months);
+  const present = recent.length < 2 ? all : recent;
 
   const bands = series === "zhvi" ? index.horizons.flatMap((h, k) => {
     const band = forecastBand(index, hist, k, level);
@@ -335,12 +400,13 @@ function buildGeometry({ index, series: hist }: HistoryResult, meta: Series, lev
   ];
   const yTicks = [min, (min + max) / 2, max].map((v) => ({ v, y: sy(v) }));
 
-  // Year ticks use real axis entries within the series.
+  // Ticks use real axis entries within the series, with the month once a year is too coarse.
   const span = lastObsIdx - xMin;
-  const wanted = Math.min(4, Math.max(2, Math.floor(span / 12)));
+  const byMonth = span < 36;
+  const wanted = byMonth ? 3 : 4;
   const xTicks = Array.from({ length: wanted }, (_, k) => {
     const i = Math.round(xMin + (span * k) / (wanted - 1));
-    return { x: sx(i), label: axis[i].slice(0, 4) };
+    return { x: sx(i), label: byMonth ? monthLabel(axis[i]) : axis[i].slice(0, 4) };
   });
 
   const at = index.notes?.[series]?.at ?? null;
@@ -357,6 +423,7 @@ function buildGeometry({ index, series: hist }: HistoryResult, meta: Series, lev
     xTicks,
     last,
     lastLabel: monthLabel(lastAxis),
+    total: all.length,
     firstYear: axis[xMin].slice(0, 4),
     lastYear: lastAxis.slice(0, 4),
   };

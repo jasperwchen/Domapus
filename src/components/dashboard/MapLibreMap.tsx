@@ -8,7 +8,8 @@ import { createMetricPopupContent } from "./map/utils";
 import { ZipData } from "./map/types";
 import { useLatest } from "@/hooks/use-latest";
 import { reportMapError } from "./map/error";
-import { HL_SOURCE, OUTLIER_LAYER, installZipLayers, pointLayers } from "./map/layers";
+import { HL_SOURCE, OUTLIER_LAYER, OUTLINES, installZipLayers, pointLayers } from "./map/layers";
+import { SNAP_PEEK } from "./MobileBottomSheet";
 import { BASEMAP_STYLE, withoutTransportation } from "@/lib/basemap";
 import { addPMTilesProtocol } from "@/lib/pmtiles-protocol";
 import { trackError, trackOnce } from "@/lib/analytics";
@@ -20,6 +21,8 @@ import {
 } from "@/lib/choropleth-painter";
 import type { ClassSource } from "@/lib/class-source";
 import type { ZipTable } from "@/lib/zip-table";
+import type { Manifest } from "@/lib/manifest";
+import type { View } from "@/hooks/useUrlState";
 import { mark, metricSwitchTicket, finishMetricSwitch } from "@/lib/perf";
 import type { ProgressData } from "@/workers/worker-types";
 
@@ -33,6 +36,10 @@ interface MapProps {
   selectedMetric: string;
   onZipSelect: (zipData: ZipData) => void;
   selectedZip?: string;
+  comparedZip?: string;
+  /** The phone's detail sheet is up and covers the lower part of the map. */
+  sheetOpen?: boolean;
+  manifest?: Manifest | null;
   searchZip?: string;
   searchTrigger?: number;
   metroHighlight?: MetroHighlight | null;
@@ -54,7 +61,8 @@ interface MapProps {
   showLisa?: boolean;
   initialCenter?: [number, number];
   initialZoom?: number;
-  navigationView?: { lat?: number; lng?: number; zoom?: number };
+  initialBounds?: View["bounds"];
+  navigationView?: View;
 }
 
 const BASEMAP_TIMEOUT_MS = 10_000;
@@ -77,7 +85,7 @@ function padding({ clientWidth, clientHeight }: HTMLElement) {
 
 function createMap(container: HTMLElement, initial: MapProps) {
   addPMTilesProtocol();
-  const { initialCenter: center, initialZoom: zoom } = initial;
+  const { initialCenter: center, initialZoom: zoom, initialBounds: bounds = DEFAULT_BOUNDS } = initial;
   const span = DEFAULT_BOUNDS[1][0] - DEFAULT_BOUNDS[0][0];
   // At z2 the tiles omit subpixel ZIPs. Relax the z3 floor only to fit the lower 48 on narrow screens.
   const fitZoom = Math.log2((Math.max(1, container.clientWidth * 0.92) * 360) / (512 * span));
@@ -87,7 +95,7 @@ function createMap(container: HTMLElement, initial: MapProps) {
     maxZoom: 12, // Tiles stop at z10. Re-tile before raising this past 14.
     ...(center && zoom !== undefined && isFinite(center[0]) && isFinite(center[1]) && isFinite(zoom)
       ? { center, zoom }
-      : { bounds: DEFAULT_BOUNDS, fitBoundsOptions: { padding: padding(container) } }),
+      : { bounds, fitBoundsOptions: { padding: padding(container), maxZoom: 11 } }),
     attributionControl: false,
   });
 }
@@ -107,6 +115,7 @@ function flag(map: Map, ids: string | readonly string[], state: Flag | ((id: str
 function interactions(map: Map, latest: React.MutableRefObject<MapProps>, labels: () => void) {
   let notified = false;
   let hovered: string | undefined;
+  let held: string | undefined;
   let popup: maplibregl.Popup | undefined;
   let frame: number | undefined;
   let mouse: MapMouseEvent;
@@ -133,7 +142,7 @@ function interactions(map: Map, latest: React.MutableRefObject<MapProps>, labels
     try {
       const [hit] = map.queryRenderedFeatures(mouse.point, { layers: [FILL] });
       map.getCanvas().style.cursor = hit ? "pointer" : "";
-      const { store, selectedMetric } = latest.current;
+      const { store, selectedMetric, manifest } = latest.current;
       if (!hit || !store?.hasMetricPack(selectedMetric)) return hide();
       const props = hit.properties ?? {};
       const zip = props.ZCTA5CE20 || props.zipCode || props.id;
@@ -147,10 +156,20 @@ function interactions(map: Map, latest: React.MutableRefObject<MapProps>, labels
       flag(map, zip, { hovered: true });
       hovered = zip;
       popup ??= new maplibregl.Popup({ closeButton: false, offset: [0, -10], maxWidth: "320px" });
-      popup.setLngLat(mouse.lngLat).setDOMContent(createMetricPopupContent(row, selectedMetric)).addTo(map);
+      popup.setLngLat(mouse.lngLat).setDOMContent(createMetricPopupContent(row, selectedMetric, manifest)).addTo(map);
     } catch (err) {
       reportMapError(err, "map_mousemove_error", "Mousemove error", "mousemove error");
     }
+  }
+
+  /** Opens the clicked ZIP, or keeps it until the details arrive. */
+  function select() {
+    const { coreStore = latest.current.store, onZipSelect } = latest.current;
+    if (!coreStore) return false;
+    const row = held && coreStore.get(held);
+    held = undefined;
+    if (row) onZipSelect(row);
+    return true;
   }
 
   map.on("mousemove", event => {
@@ -172,18 +191,9 @@ function interactions(map: Map, latest: React.MutableRefObject<MapProps>, labels
     )[0];
     const hit = marker || map.queryRenderedFeatures(point, { layers: [FILL] })[0];
     if (!hit) return;
-    const { coreStore = latest.current.store, onZipSelect } = latest.current;
-    if (!coreStore) {
-      toast({
-        title: "Still loading ZIP details",
-        description: "The map is ready but the data behind it is not. Try again in a moment.",
-      });
-      return;
-    }
     const props = hit.properties ?? {};
-    const zip = props.ZCTA5CE20 || props.zip || props.zipCode || props.id;
-    const row = zip && coreStore.get(zip);
-    if (row) onZipSelect(row);
+    held = props.ZCTA5CE20 || props.zip || props.zipCode || props.id;
+    if (!select()) toast({ title: `Loading ZIP ${held}` });
   });
   map.on("sourcedata", event => {
     if (event.sourceId === ZIP_SOURCE && event.isSourceLoaded) latest.current.onZipTilesLoaded?.();
@@ -194,14 +204,15 @@ function interactions(map: Map, latest: React.MutableRefObject<MapProps>, labels
   });
 
   return {
+    select,
     restore() {
       if (hovered) flag(map, hovered, { hovered: true });
     },
     refresh() {
       if (!hovered || !popup?.isOpen()) return;
-      const { store, selectedMetric } = latest.current;
+      const { store, selectedMetric, manifest } = latest.current;
       const row = store?.hasMetricPack(selectedMetric) && store.get(hovered);
-      if (row) popup.setDOMContent(createMetricPopupContent(row, selectedMetric));
+      if (row) popup.setDOMContent(createMetricPopupContent(row, selectedMetric, manifest));
       else hide();
     },
     dispose() {
@@ -224,13 +235,13 @@ interface ZipStyle {
   map: Map;
   painter: ChoroplethPainter;
   points: ReturnType<typeof pointLayers>;
-  selected?: string;
+  outlined: { highlighted?: string; compared?: string };
   metro: readonly string[];
 }
 
 export function MapLibreMap(props: MapProps) {
   const {
-    selectedMetric, selectedZip, searchZip, searchTrigger, metroHighlight, store, coreStore = store,
+    selectedMetric, selectedZip, comparedZip, sheetOpen = false, searchZip, searchTrigger, metroHighlight, store, coreStore = store,
     onFullColour, isLoading, loadingProgress, classSource, showLisa = false, navigationView,
   } = props;
   const latest = useLatest(props);
@@ -321,7 +332,10 @@ export function MapLibreMap(props: MapProps) {
           // or highlights, so everything below runs again either way.
           if (!map.getSource(ZIP_SOURCE)) installZipLayers(map);
           current?.painter.dispose();
-          current = { map, painter: new ChoroplethPainter(map), points: pointLayers(map), metro: [] };
+          const painter = new ChoroplethPainter(map, () => trackOnce("map_first_colour", {
+            metric: latest.current.selectedMetric, value_ms: Math.round(performance.now()),
+          }));
+          current = { map, painter, points: pointLayers(map), outlined: {}, metro: [] };
           handlers.current?.restore();
           setStyle(current);
         } catch (err) {
@@ -400,9 +414,9 @@ export function MapLibreMap(props: MapProps) {
 
   useEffect(() => {
     if (!map || !navigationView) return;
-    const { lat, lng, zoom } = navigationView;
+    const { lat, lng, zoom, bounds } = navigationView;
     const center = lat !== undefined && lng !== undefined ? [lng, lat] as [number, number] : undefined;
-    if (!center || zoom === undefined) fit(map, 0);
+    if (!center || zoom === undefined) fit(map, 0, bounds);
     if (center || zoom !== undefined) {
       map.jumpTo({ ...(center && { center }), ...(zoom !== undefined && { zoom }) });
     }
@@ -422,12 +436,12 @@ export function MapLibreMap(props: MapProps) {
       setHasPainted(true);
       onFullColour?.();
       finishMetricSwitch(ticket);
-      trackOnce("map_first_colour", { metric: selectedMetric, value_ms: Math.round(performance.now()) });
     });
   }, [style, classSource, selectedMetric, onFullColour, latest]);
 
   useEffect(() => {
     if (coreStore) style?.points.update(coreStore);
+    handlers.current?.select();
   }, [style, coreStore]);
 
   useEffect(() => {
@@ -442,21 +456,36 @@ export function MapLibreMap(props: MapProps) {
 
   useEffect(() => {
     if (!style) return;
-    if (style.selected && style.selected !== selectedZip) {
-      flag(style.map, style.selected, { highlighted: false });
+    const zips = { highlighted: selectedZip, compared: comparedZip };
+    for (const key of Object.keys(OUTLINES) as (keyof typeof OUTLINES)[]) {
+      const last = style.outlined[key];
+      const zip = zips[key];
+      if (last && last !== zip) flag(style.map, last, { [key]: false });
+      if (zip) flag(style.map, zip, { [key]: true });
+      style.outlined[key] = zip;
     }
-    if (selectedZip) flag(style.map, selectedZip, { highlighted: true });
-    style.selected = selectedZip;
-  }, [style, selectedZip]);
+  }, [style, selectedZip, comparedZip]);
+
+  const covered = () => sheetOpen ? mapContainer.current!.clientHeight * SNAP_PEEK / 100 : 0;
+  const centerOf = (zip: string | undefined): [number, number] | null => {
+    const target = zip ? coreStore?.get(zip) : null;
+    return target?.longitude != null && target.latitude != null ? [target.longitude, target.latitude] : null;
+  };
+
+  // Bring a ZIP out from behind the phone's detail sheet.
+  useEffect(() => {
+    const center = centerOf(comparedZip ?? selectedZip);
+    if (!map || !sheetOpen || !center) return;
+    const { y } = map.project(center);
+    const visible = mapContainer.current!.clientHeight - covered();
+    if (y < 0 || y > visible * 0.8) map.easeTo({ center, offset: [0, -covered() / 2], duration: 500 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, sheetOpen, selectedZip, comparedZip, coreStore]);
 
   useEffect(() => {
-    if (!map || !searchZip) return;
-    const target = coreStore?.get(searchZip);
-    if (!target) return;
-    const { longitude, latitude } = target;
-    if (longitude !== null && latitude !== null && Number.isFinite(longitude) && Number.isFinite(latitude)) {
-      map.flyTo({ center: [longitude, latitude], zoom: 10, duration: 1500 });
-    }
+    const center = centerOf(searchZip);
+    if (map && center) map.flyTo({ center, zoom: 10, offset: [0, -covered() / 2], duration: 1500 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, searchZip, searchTrigger, coreStore]);
 
   useEffect(() => {
@@ -538,7 +567,7 @@ export function MapLibreMap(props: MapProps) {
                         }}
                       />
                     </div>
-                    <span className="text-[10px] tabular-nums text-muted-foreground/80">
+                    <span className="text-xs tabular-nums text-muted-foreground/80">
                       {processed.toLocaleString()} of {total.toLocaleString()} columns
                     </span>
                   </>

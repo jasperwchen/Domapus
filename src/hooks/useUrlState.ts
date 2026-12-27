@@ -5,13 +5,24 @@ import { useMapPresence } from '@/lib/map-presence';
 
 export interface UrlState {
   zip?: string;
+  /** The second ZIP of an open comparison. */
+  compare?: string;
   metric?: string;
   lat?: number;
   lng?: number;
   zoom?: number;
+  /** west,south,east,north. Landing pages send it, so the map fits the area at any size. */
+  bounds?: string;
 }
 
-export function parseView(params: URLSearchParams): Pick<UrlState, "lat" | "lng" | "zoom"> {
+export interface View {
+  lat?: number;
+  lng?: number;
+  zoom?: number;
+  bounds?: [[number, number], [number, number]];
+}
+
+export function parseView(params: URLSearchParams): View {
   const read = (key: string, min: number, max: number) => {
     const raw = params.get(key);
     const n = raw?.trim() ? Number(raw) : NaN;
@@ -20,7 +31,13 @@ export function parseView(params: URLSearchParams): Pick<UrlState, "lat" | "lng"
   const lat = read("lat", -85.051129, 85.051129);
   const lng = read("lng", -180, 180);
   const valid = lat !== undefined && lng !== undefined;
-  return { lat: valid ? lat : undefined, lng: valid ? lng : undefined, zoom: read("zoom", 2, 18) };
+  const zoom = read("zoom", 2, 18);
+  if (valid || zoom !== undefined) return { lat: valid ? lat : undefined, lng: valid ? lng : undefined, zoom };
+  const edges = params.get("bounds")?.split(",").map(Number) ?? [];
+  const [w, s, e, n] = edges;
+  const fits = edges.length === 4 && edges.every(Number.isFinite)
+    && w >= -180 && e <= 180 && w < e && s >= -85 && n <= 85 && s < n;
+  return { bounds: fits ? [[w, s], [e, n]] : undefined };
 }
 
 export function useUrlState() {

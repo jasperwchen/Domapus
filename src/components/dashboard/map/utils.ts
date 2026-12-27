@@ -1,4 +1,5 @@
-import { uncertaintyFor } from "@/lib/change-noise";
+import { countText, isCount, missingReason, ODD_NOTE, oddValue, thinSample, uncertaintyFor } from "@/lib/change-noise";
+import type { Manifest } from "@/lib/manifest";
 import { getStateName } from "@/lib/states";
 import { ZipData } from "./types";
 import { METRICS, type ChangeFormat, type FormatType } from "@/lib/metrics";
@@ -28,7 +29,18 @@ export function formatChange(value: number | null | undefined, format: ChangeFor
   return { formatted, isPositive: n > 0, isZero: n === 0 };
 }
 
-export function createMetricPopupContent(data: ZipData, selectedMetric: string): HTMLElement {
+/** How far to trust a level, in the words the panel and the popup share. */
+export function certainty(zip: ZipData, metric: string): string | null {
+  const few = thinSample(zip, metric);
+  if (few !== null && !isCount(metric)) return `Based on ${countText(few, metric)}, very uncertain`;
+  const rse = uncertaintyFor(zip, metric);
+  return rse === null || typeof zip.homes_sold !== "number"
+    ? null : `±${(rse * 100).toFixed(1)}% on ${countText(zip.homes_sold, metric)}`;
+}
+
+export function createMetricPopupContent(
+  data: ZipData, selectedMetric: string, manifest: Manifest | null = null,
+): HTMLElement {
   const root = document.createElement("div");
 
   if (!data?.zipCode) {
@@ -39,9 +51,8 @@ export function createMetricPopupContent(data: ZipData, selectedMetric: string):
 
   const metricInfo = METRICS[selectedMetric];
   const value = metricInfo ? data[metricInfo.key] : null;
-  const formattedValue = typeof value === "number" && isFinite(value)
-    ? formatMetricValue(value, metricInfo?.format || "number")
-    : "N/A";
+  const odd = oddValue(manifest, data, selectedMetric);
+  const known = typeof value === "number" && isFinite(value);
 
   function add(className: string, text: string, parent: HTMLElement = root) {
     const el = document.createElement(parent === root ? "div" : "span");
@@ -55,19 +66,16 @@ export function createMetricPopupContent(data: ZipData, selectedMetric: string):
   add("text-sm text-gray-600", `${data.city || "Unknown City"}, ${getStateName(data.state)}`);
   const row = add("text-sm mt-2", "");
   add("font-semibold", `${metricInfo?.label || selectedMetric}:`, row);
-  add("font-normal", ` ${formattedValue}`, row);
+  const format = metricInfo?.format || "number";
+  if (known) add("font-normal", ` ${formatMetricValue(value, format)}`, row);
+  else if (odd !== null) add("font-normal text-gray-500", ` ${formatMetricValue(odd, format)} !`, row).title = ODD_NOTE;
+  else add("font-normal", ` ${missingReason(manifest, data, selectedMetric)}`, row);
 
-  const rse = uncertaintyFor(data, selectedMetric);
-  if (rse !== null && typeof data.homes_sold === "number") {
-    const sales = data.homes_sold;
-    add(
-      "text-xs text-gray-500 mt-1",
-      `±${(rse * 100).toFixed(1)}% (${sales.toLocaleString()} ${sales === 1 ? "sale" : "sales"})`,
-    );
-  }
+  const trust = known ? certainty(data, selectedMetric) : null;
+  if (trust) add("text-xs text-gray-500 mt-1", trust);
 
   if (data.lisa && LISA_LABELS[data.lisa]) add("text-xs text-gray-500", LISA_LABELS[data.lisa]);
-  add("text-[10px] text-gray-400 mt-1 flex items-center", "Click ZIP code to view details");
+  add("text-xs text-gray-500 mt-1 flex items-center", "Click ZIP code to view details");
   return root;
 }
 

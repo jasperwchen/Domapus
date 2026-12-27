@@ -57,7 +57,7 @@ describe("createMetricPopupContent", () => {
 
   it.each([
     [base, ["90210", "Beverly Hills", "California", "$3,500,000"]],
-    [{ ...base, zhvi: null }, ["N/A"]],
+    [{ ...base, zhvi: null }, ["No Zillow estimate"]],
     [{} as ZipData, ["No data available"]],
   ] as const)("renders the expected popup text for %j", (data, expected) => {
     const el = createMetricPopupContent(data, "zhvi");

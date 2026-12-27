@@ -7,6 +7,8 @@ import type { ZipTable } from "@/lib/zip-table";
 
 export const HL_SOURCE = "zips-hl";
 export const OUTLIER_LAYER = "zip-outliers-dots";
+/** The ZIP in the panel, and the one it is compared with. */
+export const OUTLINES = { highlighted: "#0086B3", compared: "#D9480F" } as const;
 const LABELS = "zip-labels";
 const OUTLIERS = "zip-outliers";
 const LABEL_ZOOM = 9.5;
@@ -31,7 +33,8 @@ function line(id: string, color: string | Expression, widths: (number | Expressi
 
 function zipLayers(): LayerSpecification[] {
   const metro = opacity(active("metro"));
-  const selected = active("highlighted");
+  const compared = active("compared");
+  const selected: Expression = ["any", active("highlighted"), compared];
   const width = (selection: number, hover: number): Expression => ["case", selected, selection, hover];
   return [
     {
@@ -49,7 +52,8 @@ function zipLayers(): LayerSpecification[] {
     line("zips-selection-halo", "#ffffff", [5, 6, 7, 8], opacity(selected)),
     // Hold border darkening at z4's 4.8% (13.7% at z2 otherwise). Recompute if widths change.
     line("zips-border", "rgba(0,0,0,0.15)", [0.3, 0.6, 1.5, 2], zoom(2, 0.33, 3, 0.67, 4, 1), ZIP_SOURCE),
-    line("zips-highlight", ["case", selected, "#0086B3", "#1f2937"],
+    line("zips-highlight",
+      ["case", active("highlighted"), OUTLINES.highlighted, compared, OUTLINES.compared, "#1f2937"],
       [width(2, 1.2), width(3, 1.8), width(4, 2.5), width(5, 3)], opacity(["any", selected, active("hovered")])),
     {
       id: OUTLIER_LAYER, type: "circle", source: OUTLIERS, layout: { visibility: "none" },

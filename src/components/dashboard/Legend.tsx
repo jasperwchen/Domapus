@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { ChevronDown, HelpCircle } from "lucide-react";
@@ -24,15 +24,26 @@ interface LegendProps {
   reliability?: { rankableShare: number; impliedN: number } | null;
   outliers?: { total: number } | null;
   classCounts?: readonly number[] | null;
+  /** Folds the phone legend while the detail sheet leaves it half the map to cover. */
+  folded?: boolean;
 }
 
 export function Legend({
   selectedMetric, breaks, autoScale, onAutoScaleChange,
-  showLisa, onShowLisaChange, reliability, outliers, classCounts,
+  showLisa, onShowLisaChange, reliability, outliers, classCounts, folded = false,
 }: LegendProps) {
   const isMobile = useIsMobile();
   const { search } = useLocation();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(folded);
+  const chosen = useRef(false);
+
+  // Unfolding goes back to how the reader had it.
+  useEffect(() => {
+    setCollapsed(current => {
+      if (folded) chosen.current = current;
+      return folded || chosen.current;
+    });
+  }, [folded]);
 
   const colors = CHOROPLETH_COLORS;
   const liveBreaks = hasLegendBreaks(breaks) ? breaks : null;
@@ -64,8 +75,8 @@ export function Legend({
   );
   const noData = (
     <div className={isMobile
-      ? "mt-2 flex items-center gap-2 text-[10px] text-muted-foreground"
-      : "flex items-center gap-2 pt-0.5 text-[11px] text-muted-foreground"}>
+      ? "mt-2 flex items-center gap-2 text-xs text-muted-foreground"
+      : "flex items-center gap-2 pt-0.5 text-xs text-muted-foreground"}>
       <span className="inline-block h-2.5 w-2.5 rounded-[2px] border border-border"
         style={{ background: NO_DATA_COLOR }} aria-hidden="true" />
       <span>{NO_DATA_LABEL}</span>
@@ -73,12 +84,12 @@ export function Legend({
   );
   const ticks = liveBreaks && (
     <div className={isMobile
-      ? "relative flex-1 text-[11px] font-medium tabular-nums text-muted-foreground"
+      ? "relative flex-1 text-xs font-medium tabular-nums text-muted-foreground"
       : "relative h-4"}>
       {tickAt(liveBreaks, isMobile ? 3 : 5, selectedMetric).map(({ i, label, pos }) => (
         <span key={i} className={isMobile
           ? "absolute left-0 translate-y-1/2 whitespace-nowrap"
-          : "absolute top-0 -translate-x-1/2 text-[10px] font-medium tabular-nums text-muted-foreground whitespace-nowrap"}
+          : "absolute top-0 -translate-x-1/2 text-xs font-medium tabular-nums text-muted-foreground whitespace-nowrap"}
           style={{ [isMobile ? "bottom" : "left"]: `${pos * 100}%` }}>
           {label}
         </span>
@@ -88,7 +99,7 @@ export function Legend({
 
   if (isMobile) {
     return (
-      <div className="bg-card/95 backdrop-blur-sm shadow-lg border border-border rounded-lg p-3 w-[168px]">
+      <div className="bg-card/95 backdrop-blur-sm shadow-lg border border-border rounded-lg p-3 w-[184px]">
         <button
           type="button"
           onClick={() => setCollapsed((c) => !c)}
@@ -96,7 +107,7 @@ export function Legend({
           aria-label={collapsed ? "Expand legend" : "Collapse legend"}
           className={`flex w-full items-center gap-1 text-left ${collapsed ? "" : "mb-2"}`}
         >
-          <h3 className="flex-1 text-[11px] font-semibold text-foreground leading-tight truncate">
+          <h3 className="flex-1 text-xs font-semibold text-foreground leading-tight truncate">
             {getMetricLabel(selectedMetric)}
           </h3>
           <ChevronDown
@@ -116,7 +127,7 @@ export function Legend({
             </div>
             {noData}
             {emptyCount > 0 && (
-              <p className="mt-1.5 text-[10px] leading-snug text-muted-foreground">
+              <p className="mt-1.5 text-xs leading-snug text-muted-foreground">
                 {emptyCount === 1 ? "One class" : `${emptyCount} classes`} empty
                 (drawn thin).
               </p>
@@ -171,7 +182,7 @@ export function Legend({
 
         {noData}
         {emptyCount > 0 && (
-          <p className="text-[11px] leading-snug text-muted-foreground">
+          <p className="text-xs leading-snug text-muted-foreground">
             {emptyCount === 1 ? "One class holds" : `${emptyCount} classes hold`} no ZIP
             codes, drawn thin above. Ties in the data collapse the class.
           </p>
@@ -182,7 +193,7 @@ export function Legend({
         {toggles}
         {outlierKey}
         {reliability && (
-          <p className="text-[11px] leading-snug text-muted-foreground pt-0.5">
+          <p className="text-xs leading-snug text-muted-foreground pt-0.5">
             <Link
               to={`/methodology/${search}`}
               className="underline underline-offset-2 hover:text-foreground"
@@ -209,14 +220,14 @@ function ToggleRow({
   const input = (
     <input type="checkbox" id={mobile ? undefined : id} checked={checked}
       onChange={event => onChange(event.target.checked)}
-      className={mobile ? "h-3.5 w-3.5 shrink-0 accent-primary" : "h-3.5 w-3.5 shrink-0 cursor-pointer accent-primary"}
+      className={mobile ? "h-5 w-5 shrink-0 accent-primary" : "h-4 w-4 shrink-0 cursor-pointer accent-primary"}
     />
   );
   if (mobile) {
     return (
       <label className="flex items-center gap-2 cursor-pointer select-none">
         {input}
-        <span className={`text-[10px] font-medium ${id === "legend-outliers" ? "leading-snug" : "leading-none"} text-muted-foreground`}>
+        <span className="text-xs font-medium leading-snug text-muted-foreground">
           {label}
         </span>
       </label>
@@ -227,14 +238,17 @@ function ToggleRow({
       {input}
       <label
         htmlFor={id}
-        className="text-[11px] font-medium leading-none cursor-pointer select-none text-muted-foreground hover:text-foreground transition-colors"
+        className="text-xs font-medium leading-none cursor-pointer select-none text-muted-foreground hover:text-foreground transition-colors"
       >
         {label}
       </label>
       <Tooltip.Provider>
         <Tooltip.Root>
           <Tooltip.Trigger asChild>
-            <HelpCircle className="h-3 w-3 shrink-0 text-muted-foreground/70 cursor-help" />
+            <button type="button" aria-label={`About ${label}`}
+              className="shrink-0 rounded-full text-muted-foreground/70 cursor-help focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+              <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
           </Tooltip.Trigger>
           <Tooltip.Content sideOffset={4} className={TOOLTIP_CLASS} side="top">
             <p className="w-[240px] text-xs leading-snug">{help}</p>
@@ -247,7 +261,7 @@ function ToggleRow({
 
 function OutlierKey({ color, label }: { color: string; label: string }) {
   return (
-    <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">
       <span
         className="inline-block h-2.5 w-2.5 rounded-full border border-white shadow-[0_0_0_1px_rgba(0,0,0,0.25)]"
         style={{ background: color }}

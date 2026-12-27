@@ -186,6 +186,52 @@ describe("MapLibreMap", () => {
     expect(map.layers.get("zips-selection-halo")?.paint?.["line-color"]).toBe("#ffffff");
   });
 
+  it("outlines the compared ZIP in its own color", async () => {
+    const { map, update } = await ready({ selectedZip: "00501", comparedZip: "10001" });
+    expect(map.setFeatureState.mock.calls).toEqual([
+      [expect.objectContaining({ id: "00501" }), { highlighted: true }],
+      [expect.objectContaining({ id: "10001" }), { compared: true }],
+    ]);
+    update({ selectedZip: "00501" });
+    expect(map.setFeatureState).toHaveBeenCalledWith(expect.objectContaining({ id: "10001" }), { compared: false });
+    expect(map.layers.get("zips-highlight")?.paint?.["line-color"]).toContain("#D9480F");
+  });
+
+  const located = {
+    n: 0, anchors: () => ({ lng: [], lat: [] }),
+    get: (zip: string) => makeZip({ zipCode: zip, longitude: -75, latitude: 40 }),
+  } as unknown as ZipTable;
+
+  it.each([["behind the sheet", 500, 1], ["in the clear", 150, 0]])(
+    "moves the map on a phone only for a ZIP %s", async (_, y, moves) => {
+      const { map, update } = await ready({ store: located });
+      map.project.mockReturnValue({ x: 0, y });
+      update({ store: located, selectedZip: "19104", sheetOpen: true });
+      expect(map.easeTo).toHaveBeenCalledTimes(moves);
+      // The fake container is 600 px tall and the sheet takes 48% of it.
+      if (moves) expect(map.easeTo).toHaveBeenCalledWith(expect.objectContaining({ center: [-75, 40], offset: [0, -144] }));
+    });
+
+  it("opens a ZIP clicked before the details load once they do", async () => {
+    const onZipSelect = vi.fn();
+    const { map, update } = await ready({ onZipSelect });
+    map.queryRenderedFeatures.mockReturnValue([{ properties: { ZCTA5CE20: "19104" } }]);
+    await emit("click", { point: { x: 0, y: 0 } });
+    expect(onZipSelect).not.toHaveBeenCalled();
+    update({ onZipSelect, store: located });
+    expect(onZipSelect.mock.calls).toEqual([[expect.objectContaining({ zipCode: "19104" })]]);
+  });
+
+  it("reports the first colored render, not the last", async () => {
+    window.dataLayer = [];
+    const { map } = await ready({ classSource: { epoch: 1, zips: ["00501"], breaks: [], classOf: () => 2 } });
+    await flush();
+    map.isSourceLoaded.mockReturnValue(false);
+    await emit("sourcedata", { sourceId: "zips", tile: { state: "loaded" } });
+    await emit("render");
+    expect(window.dataLayer).toContainEqual(expect.objectContaining({ event: "map_first_colour", metric: "zhvi" }));
+  });
+
   it("keeps every highlight flag off the source the classes are written to", async () => {
     const { map } = await ready();
     const onClassSource = [...map.layers.values()].filter((l) => l.source === "zips");

@@ -54,7 +54,7 @@ export class ChoroplethPainter {
   private hasZipTile = false;
   private lastWritten = new Map<string, number>();
 
-  constructor(private readonly map: maplibregl.Map) {
+  constructor(private readonly map: maplibregl.Map, private readonly onFirstColour?: () => void) {
     map.on("sourcedata", this.onSourceData);
     map.on("render", this.markFirstColour);
   }
@@ -69,6 +69,7 @@ export class ChoroplethPainter {
     // both is the first coloured ZIP. queryRenderedFeatures here cost a full scan per frame.
     if (!this.lastWritten.size || !this.hasZipTile || !this.map.getLayer(FILL)) return;
     markOnce("map:firstZipColour");
+    this.onFirstColour?.();
     this.stopTrackingFirstColour();
   };
 

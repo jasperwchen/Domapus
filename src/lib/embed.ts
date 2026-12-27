@@ -9,6 +9,7 @@ export function isEmbed(search: string): boolean {
 export function embedCode(href: string, basePath: string = BASE_PATH): string {
   const url = new URL(href);
   url.searchParams.delete("zip");
+  url.searchParams.delete("compare");
   url.searchParams.set("embed", "1");
   const src = `${url.origin}${basePath}?${url.searchParams}`.replace(/&/g, "&amp;");
   return `<iframe src="${src}" width="100%" height="520" style="border:0" loading="lazy" title="Domapus housing map"></iframe>`;
