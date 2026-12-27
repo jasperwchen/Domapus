@@ -8,8 +8,8 @@ git add tree.txt
 # A workflow GitHub cannot parse starts NO jobs and annotates nothing — the run
 # just appears named after its file path. Catching it here is the only place it
 # can be caught before it reaches GitHub, because a broken ci.yml cannot run the
-# job that would have checked itself. Skips silently without PyYAML.
-python scripts/check_workflows.py || exit 1
+# job that would have checked itself.
+node scripts/check-workflows.mjs || exit 1
 
 # A lockfile CI's npm refuses fails CI and Deploy while installing fine locally.
 node scripts/check-lockfile.mjs || exit 1

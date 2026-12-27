@@ -102,7 +102,7 @@ jobs:
         BUILT=$(jq -r '.unchanged != true' build/s0_probe_report.json)
         echo "built=$BUILT" >> "$GITHUB_OUTPUT"
 
-    - name: Report upstream staleness
+    - name: Report upstream gaps
       if: steps.pipeline.outputs.built == 'true'
       # Warn on stale data so the published manifest can still carry the outage banner.
       run: |
@@ -110,6 +110,10 @@ jobs:
         echo "Redfin newest period is $AGE days old."
         if [ "$AGE" -gt 45 ]; then
           echo "::warning::Redfin data is $AGE days old — publishing anyway, with the banner."
+        fi
+        STATES=$(jq -r '.coverage.no_sales_states | join(", ")' build/manifest.json)
+        if [ -n "$STATES" ]; then
+          echo "::notice::Redfin has no sales data for $STATES. Publishing everything else."
         fi
 
     - name: Publish the verified build
@@ -199,6 +203,22 @@ jobs:
         echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    # The 28th is the last retry. Failing here opens the notify issue; nothing is left to publish.
+    - name: Fail if the month ends without new data
+      if: github.event_name == 'schedule'
+      run: |
+        set -euo pipefail
+        [ "$(date -u +%d)" = 28 ] || exit 0
+        EXPECTED=$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m)
+        LATE=$(jq -r --arg month "$EXPECTED" \
+          '{Redfin: .redfin.period_end, Zillow: .zhvi.period_end} | to_entries
+           | map(select(.value[:7] < $month) | "\(.key) is still at \(.value)") | join(", ")' \
+          public/data/manifest.json)
+        if [ -n "$LATE" ]; then
+          echo "::error::No $EXPECTED data arrived this month: $LATE."
+          exit 1
+        fi
 
     - name: Upload build reports
       if: always()

@@ -37,8 +37,10 @@ jobs:
 
       - name: Test
         run: npm test -- --run
-      - name: Verify release staging and landing pages
-        run: node --test scripts/stage-public.test.mjs scripts/build-pages.test.mjs scripts/snapshot-packs.test.mjs
+      - name: Verify release staging, landing pages and workflows
+        run: |
+          node --test scripts/*.test.mjs
+          node scripts/check-workflows.mjs
 
       - name: Copyright year is current
         # Catch stale copyright years if the Jan-1 cron fails.
@@ -67,10 +69,6 @@ jobs:
             echo "::error::drop_duplicates/groupby().last()/.first() are banned in pipeline/."
             exit 1
           fi
-
-      - name: Workflow YAML is parseable
-        # The pre-commit check also catches this workflow breaking its own YAML.
-        run: python scripts/check_workflows.py
 
       - name: Test pipeline
         run: python -m pytest tests -q
