@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ModalContainer } from "./modal-context";
+import { ModalContainer, openModal } from "./modal-context";
 
 export function Modal({ children, label, onClose, className, busy = false }: {
   children: ReactNode; label: string; onClose: () => void; className?: string; busy?: boolean;
@@ -10,7 +10,9 @@ export function Modal({ children, label, onClose, className, busy = false }: {
     if (!element) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     element.showModal();
+    openModal.set(element);
     return () => {
+      openModal.set(null);
       element.close();
       if (opener?.isConnected) opener.focus();
     };

@@ -14,12 +14,13 @@ export function EmbedSection({ metric }: { metric: string }) {
     try {
       await navigator.clipboard.writeText(embedCode(window.location.href));
       toast({
-        title: "Embed code copied",
-        description: "Paste it into your page's HTML. It shows the metric and view you have open now.",
+        title: "HTML copied",
+        description: "Paste it into your website's HTML to show the live map.",
+        duration: 4000,
       });
       track("embed_copy", { metric });
     } catch {
-      toast({ title: "Could not copy the embed code", description: "Your browser blocked clipboard access." });
+      toast({ title: "Could not copy the HTML", description: "Your browser blocked clipboard access." });
     }
   };
   return (
@@ -29,10 +30,10 @@ export function EmbedSection({ metric }: { metric: string }) {
         <span>Embed</span>
       </div>
       <p className="text-xs leading-snug text-muted-foreground">
-        Put the live map on your own page. It opens on the metric and view the main map has now.
+        Paste this HTML into your website to show the live map. It opens on the metric and view the main map has now.
       </p>
       <Button type="button" variant="outline" size="sm" onClick={copy} className="w-full">
-        Copy embed code
+        Copy HTML
       </Button>
     </div>
   );

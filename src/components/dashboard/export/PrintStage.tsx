@@ -34,6 +34,10 @@ const border = `1px solid ${HAIRLINE}`;
 const pad = 32;
 const inset = { w: 216, h: 168, labelH: 20, gap: 10, margin: 14 };
 const insetHeight = inset.labelH + inset.h + inset.margin;
+const brand = {
+  url: "https://jasperwchen.github.io/Domapus/", logo: `${import.meta.env.BASE_URL}Logo.svg`,
+  size: 54, gap: 10,
+};
 
 function drawCompass(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number) {
   ctx.save();
@@ -92,10 +96,8 @@ export interface PrintStageRef {
 
 type FooterSegment = { text: string; url?: string };
 
-const BRAND_SEGMENTS: FooterSegment[] = [
-  { text: "Built by " },
-  { text: "Domapus", url: "https://jasperwchen.github.io/Domapus/" },
-  { text: "   ·   Data: " },
+const SOURCE_SEGMENTS: FooterSegment[] = [
+  { text: "Data: " },
   { text: "Redfin", url: "https://www.redfin.com/news/data-center/" },
   { text: " & " },
   { text: "Zillow", url: "https://www.zillow.com/research/data/" },
@@ -148,6 +150,11 @@ function run(text: string, x: number, y: number, h: number, size: number, weight
 }
 type Run = ReturnType<typeof run>;
 
+/** The two header lines. The title on the left and the name on the right share their levels. */
+function heading(large: string, small: string, x: number) {
+  return [run(large, x, pad, 32, 27, 700, INK), run(small, x, 66, 20, 15)];
+}
+
 function measureName(name: string) {
   const ctx = document.createElement("canvas").getContext("2d");
   if (!ctx) return name.length * 11 * 0.55;
@@ -160,13 +167,12 @@ function scene(props: PrintStageProps, specs: MapSpec[], ratios: number[], perio
   const { includeTitle, includeLegend, regionName, selectedMetric, breaks } = props;
   const format = selectedMetric.startsWith("zhvi") ? formatPeriod : formatPeriodDay;
   const date = period ? `Data through ${format(period)}` : "";
-  const title = includeTitle ? [
-    run(`${getMetricLabel(selectedMetric)} by ZIP Code`, pad, pad, 32, 27, 700, INK),
-    run(date ? `${regionName}   ·   ${date}` : regionName, pad, 66, 20, 15),
-  ] : [];
+  const title = includeTitle ? heading(`${getMetricLabel(selectedMetric)} by ZIP Code`,
+    date ? `${regionName}   ·   ${date}` : regionName, pad) : [];
+  const name = heading("Domapus", "Housing Market Analysis", 0);
   // The key belongs below the frame. A floating key covered 148 to 164 Florida ZIPs.
   const rowH = includeLegend ? 30 : 20;
-  const top = pad + (includeTitle ? 76 : 0);
+  const top = pad + 76;
   const band = STAGE_H - pad - rowH;
   const bottom = band - 12;
   const main = box(pad, top, STAGE_W - 2 * pad, bottom - top);
@@ -185,10 +191,10 @@ function scene(props: PrintStageProps, specs: MapSpec[], ratios: number[], perio
       run(label, pos, band + bar.h + 5, 13, 10, 600)),
     missing: run(NO_DATA_LABEL, swatch.x + swatch.w + 6, band, rowH, 10),
   } : null;
-  const segments = [...BRAND_SEGMENTS];
+  const segments = [...SOURCE_SEGMENTS];
   if (date && !includeTitle) segments.unshift({ text: `${date}   ·   ` });
   const footer = { segments, y: band + (rowH - 20) / 2, h: 20, size: 12, right: pad };
-  return { title, main, compass, insets, legend, footer, period };
+  return { title, name, main, compass, insets, legend, footer, period };
 }
 type Scene = ReturnType<typeof scene>;
 
@@ -198,6 +204,9 @@ async function exportToCanvas(figure: Scene, maps: LiveMap[]): Promise<ExportRen
   canvas.height = EXPORT_CANVAS_H;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Could not get 2D context");
+  const logo = new Image();
+  logo.src = brand.logo;
+  const logoReady = logo.decode();
   const { main, compass, insets, legend, footer, period } = figure;
   const images = await Promise.all(["main", ...insets.map(item => item.key)].map(async (key, i) => {
     const map = maps[i]?.map;
@@ -205,6 +214,7 @@ async function exportToCanvas(figure: Scene, maps: LiveMap[]): Promise<ExportRen
     const name = key[0].toUpperCase() + key.slice(1);
     throw new Error(`Could not capture ${i ? name : key} map: map is not initialized`);
   }));
+  await logoReady;
   const rect = ({ x, y, w, h }: Box) => [px(x), px(y), px(w), px(h)] as const;
   const fill = (area: Box, color: string) => {
     ctx.fillStyle = color;
@@ -226,6 +236,14 @@ async function exportToCanvas(figure: Scene, maps: LiveMap[]): Promise<ExportRen
   ctx.lineWidth = SCALE * 0.5;
   fill(box(0, 0, STAGE_W, STAGE_H), PANEL);
   figure.title.forEach(line => text(line));
+  const nameWidth = Math.max(...figure.name.map(line => {
+    ctx.font = font(px(line.size), line.weight);
+    return ctx.measureText(line.text).width / SCALE;
+  }));
+  const nameX = STAGE_W - pad - nameWidth;
+  const logoBox = box(nameX - brand.gap - brand.size, pad, brand.size, brand.size);
+  ctx.drawImage(logo, ...rect(logoBox));
+  figure.name.forEach(line => text({ ...line, x: nameX }));
   fill(main, "#F8FAFC");
   ctx.drawImage(images[0], ...rect(main));
   ctx.strokeRect(...rect(main));
@@ -256,7 +274,8 @@ async function exportToCanvas(figure: Scene, maps: LiveMap[]): Promise<ExportRen
     ctx.strokeRect(...rect(swatch));
     text(legend.missing);
   }
-  const links: ExportLink[] = [];
+  const [x0, y0, , h0] = rect(logoBox);
+  const links: ExportLink[] = [{ ...box(x0, y0, px(STAGE_W - pad) - x0, h0), url: brand.url }];
   ctx.font = font(px(footer.size));
   ctx.textAlign = "left";
   const widths = footer.segments.map(segment => ctx.measureText(segment.text).width);
@@ -486,7 +505,7 @@ export const PrintStage = forwardRef<PrintStageRef, PrintStageProps>((props, ref
     };
   }, [specs, regionName, regionScope, filteredData.length, scaleOk, latest]);
 
-  const { main, title, compass, insets, legend, footer } = figure;
+  const { main, title, name, compass, insets, legend, footer } = figure;
   useEffect(() => {
     const primary = maps.current[0];
     if (loaded && primary?.spec.bounds) fit(primary, latest.current.figure);
@@ -521,6 +540,15 @@ export const PrintStage = forwardRef<PrintStageRef, PrintStageProps>((props, ref
             {line.text}
           </div>
         ))}
+        <a href={brand.url} target="_blank" rel="noopener noreferrer"
+          style={{ position: "absolute", top: pad, right: pad, display: "flex", gap: brand.gap, textDecoration: "none" }}>
+          <img src={brand.logo} alt="" width={brand.size} height={brand.size} />
+          <span>
+            {name.map(line => (
+              <span key={line.y} style={{ display: "block", ...typography(line), marginBottom: 2 }}>{line.text}</span>
+            ))}
+          </span>
+        </a>
         <div style={{ ...position(main), background: "#F8FAFC", border, boxSizing: "border-box" }}>
           <div ref={specs[0].host} style={{ position: "absolute", inset: 0 }} />
           <canvas ref={compassRef} role="img" aria-label="Compass: north is up"

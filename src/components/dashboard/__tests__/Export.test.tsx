@@ -117,6 +117,7 @@ beforeEach(() => {
       measureText: (text: string) => ({ width: text.length * 8 }),
     } as unknown as CanvasRenderingContext2D;
   } as typeof HTMLCanvasElement.prototype.getContext;
+  HTMLImageElement.prototype.decode = async () => {};
 });
 
 afterEach(() => {
@@ -319,9 +320,16 @@ describe("PrintStage", () => {
     expect(screen.getByText("United States")).toBeInTheDocument();
   });
 
-  it("omits the title when disabled", () => {
-    renderStage({ includeTitle: false });
-    expect(screen.queryByText(/by ZIP Code/i)).toBeNull();
+  it.each([true, false])("names and links the site at the title's level, with the title %s", includeTitle => {
+    renderStage({ includeTitle });
+    const title = screen.queryByText(/by ZIP Code/i);
+    expect(title !== null).toBe(includeTitle);
+    const link = screen.getByRole("link", { name: "Domapus Housing Market Analysis" });
+    expect(link).toHaveAttribute("href", "https://jasperwchen.github.io/Domapus/");
+    if (title) {
+      expect(link.style.top).toBe(title.style.top);
+      expect(screen.getByText("Domapus").style.fontSize).toBe(title.style.fontSize);
+    }
   });
 
   it("spends the mainland fit's spare height pushing states off the insets", async () => {
