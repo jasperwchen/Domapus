@@ -2,30 +2,22 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { fetchManifest, outlierCount, type Manifest } from "@/lib/manifest";
+import { MIN_SAMPLE } from "@/lib/change-noise";
+import { formatPeriod, formatPeriodDay } from "@/lib/data-dates";
+import { METRICS } from "@/lib/metrics";
+import { getStateName } from "@/lib/states";
 import { TopBarShell } from "@/components/dashboard/TopBar";
 import { useMapPresence } from "@/lib/map-presence";
 
 interface Backtest {
-  eligibility_at_origin?: boolean;
   minimum_observations?: number;
-  origins: { total: number; evaluation: number; effective_independent: number };
-  coverage: {
-    random_walk_sqrt_h: Record<string, number>;
-    ar1_closed_form: Record<string, number>;
-    empirical_quantiles: Record<string, number>;
-  };
-  mase: Record<string, number>;
+  origins: { evaluation: number };
+  coverage: { empirical_quantiles: Record<string, number> };
   mae_log_x100: Record<string, number>;
   naive_mae_log_x100: Record<string, number>;
-  eligible_zips: number;
-  complete_history_zips: number;
 }
 
 type Noise = Manifest["noise"] & {
-  K_lag: number[];
-  K_lag_used: number;
-  plateau_ratio: number;
-  K_by_sample_size: Record<string, number | null>;
   tier_n_implied: number[];
   per_metric?: Record<string, { K: number }>;
 };
@@ -35,132 +27,91 @@ interface Spatial {
   k_shipped: number;
   permutations: number;
   fdr_q: number;
-  moran_I_by_k: Record<string, number>;
   class_counts: Record<string, number>;
-  lisa_median_n_by_class: Record<string, number | null>;
-  bh_significant: number;
-  bonferroni_threshold: number;
-  permutations_for_bonferroni: number;
-  median_8th_neighbour_km: number;
+  max_neighbour_km?: number;
 }
 
 const HORIZONS = ["1", "3", "6", "12"];
-const pct = (value: number) => `${(value * 100).toFixed(1)}%`;
+const percent = (value: number) => `${Math.round(value * 100)}%`;
+const list = (items: string[]) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
-const SECTIONS = [
-  "Sources and reference periods",
-  "Classification of values into colours",
-  "Precision of the estimates",
-  "Twelve-month forecast",
-  "Price outliers",
-  "Series redefined by the source in May 2026",
-  "Limitations",
-  "Notation and glossary",
-] as const;
+const DEFINITIONS: [metric: string, definition: string][] = [
+  ["zhvi", "Zillow's estimate of the value of a typical home in the area."],
+  ["median_sale_price", "The middle sale price: half of the homes sold for more and half for less."],
+  ["median_ppsf", "The middle sale price per square foot."],
+  ["median_list_price", "The middle asking price of homes newly listed for sale."],
+  ["median_list_ppsf", "The middle asking price per square foot of homes newly listed for sale."],
+  ["homes_sold", "Sales that closed during the period."],
+  ["pending_sales", "Homes that went under contract during the period."],
+  ["new_listings", "Homes listed for sale during the period."],
+  ["active_listings", "Homes that were for sale at any time during the period."],
+  ["inventory", "Homes still for sale on the last day of the period."],
+  ["months_of_supply", "How long the current inventory would last at the current pace of sales."],
+  ["median_dom", "The middle number of days between listing and going under contract."],
+  ["sold_above_list", "The share of homes that sold for more than their original list price."],
+  ["avg_sale_to_list_ratio", "The average sale price as a share of the list price. Above 100% means homes sold for more than asking."],
+  ["off_market_in_two_weeks", "The share of homes that went under contract within two weeks of being listed."],
+];
 
-function SectionTitle({ n }: { n: number }) {
+function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <>
-      <span className="tabular-nums text-muted-foreground mr-2">{n}</span>
-      {SECTIONS[n - 1]}
-    </>
-  );
-}
-
-type ContentProps = { intro?: ReactNode[]; children?: ReactNode };
-
-function Section({ n, intro, children }: ContentProps & { n: number }) {
-  return (
-    <section id={`s${n}`} className="mb-10 scroll-mt-20">
-      <h2 className="text-base font-semibold mb-3 text-foreground"><SectionTitle n={n} /></h2>
-      <div className="space-y-3 text-sm leading-relaxed text-foreground/90">
-        {intro && <Paragraphs items={intro} />}{children}
-      </div>
+    <section id={id} className="mb-10 scroll-mt-20">
+      <h2 className="text-lg font-semibold mb-3 text-foreground">{title}</h2>
+      <div className="space-y-3 text-sm leading-relaxed text-foreground/90">{children}</div>
     </section>
   );
 }
 
-function Paragraphs({ items }: { items: ReactNode[] }) {
-  return <>{items.map((text, index) => <p key={index}>{text}</p>)}</>;
-}
-
-function Detail({ intro, children }: ContentProps) {
+function Detail({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <details className="mt-4 rounded-md border border-border bg-muted/30 px-3 py-2">
-      <summary className="cursor-pointer text-xs font-semibold text-foreground select-none">Statistical
-        detail</summary>
-      <div className="mt-3 space-y-3 text-sm leading-relaxed text-muted-foreground">
-        {intro && <Paragraphs items={intro} />}{children}
-      </div>
+    <details className="rounded-md border border-border bg-muted/30 px-3 py-2">
+      <summary className="cursor-pointer text-sm font-medium text-foreground">{title}</summary>
+      <div className="mt-3 space-y-3 text-muted-foreground">{children}</div>
     </details>
   );
 }
 
-type Cell = string | number;
-function TableRow({ cells, header = false }: { cells: Cell[]; header?: boolean }) {
-  const Tag = header ? "th" : "td";
-  const style = header ? "font-semibold border-b border-border" : "border-b border-border/50";
+function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
+  const align = (column: number) => column === 0 ? "text-left" : "text-right";
   return (
-    <tr>
-      {cells.map((cell, column) => (
-        <Tag key={column} className={`${style} px-3 py-1.5 ${column === 0 ? "text-left" : "text-right"}`}>
-          {cell}
-        </Tag>
-      ))}
-    </tr>
+    <div className="overflow-x-auto">
+      <table className="text-sm tabular-nums border-collapse w-full">
+        <thead>
+          <tr>
+            {head.map((cell, column) => (
+              <th key={column} scope="col" className={`font-semibold border-b border-border px-3 py-1.5 ${align(column)}`}>{cell}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((cells, row) => (
+            <tr key={row}>
+              {cells.map((cell, column) => (
+                <td key={column} className={`border-b border-border/50 px-3 py-1.5 ${align(column)}`}>{cell}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
-function Table({ n, caption, head, rows }: { n: string; caption: string; head: string[]; rows: Cell[][] }) {
+function Terms({ items }: { items: [string, ReactNode][] }) {
   return (
-    <figure className="my-4">
-      <div className="overflow-x-auto">
-        <table className="text-xs tabular-nums border-collapse w-full">
-          <thead><TableRow cells={head} header /></thead>
-          <tbody>{rows.map((row, index) => <TableRow key={index} cells={row} />)}</tbody>
-        </table>
-      </div>
-      <figcaption className="mt-1.5 text-xs text-muted-foreground">
-        <span className="font-semibold">Table {n}.</span> {caption}
-      </figcaption>
-    </figure>
-  );
-}
-
-function SeriesTable({ n, caption, head, keys, series, horizon = false }: {
-  n: string;
-  caption: string;
-  head: string;
-  keys: readonly string[];
-  series: [string, (key: string) => Cell][];
-  horizon?: boolean;
-}) {
-  return (
-    <Table n={n} caption={caption} head={[head, ...keys.map(key => horizon ? `h=${key}` : key)]}
-      rows={series.map(([label, value]) => [label, ...keys.map(value)])}
-    />
-  );
-}
-
-function BoldList({ items }: { items: [string, ReactNode][] }) {
-  return (
-    <ul className="list-disc pl-5 space-y-2">
-      {items.map(([label, text]) => <li key={label}><strong>{label}</strong>{text}</li>)}
-    </ul>
-  );
-}
-
-function Glossary({ terms }: { terms: [string, ReactNode][] }) {
-  return (
-    <dl className="mt-1">
-      {terms.map(([name, definition]) => (
-        <div key={name} className="grid grid-cols-[7rem_1fr] gap-3 py-1.5 border-b border-border/40">
-          <dt className="text-xs font-semibold text-foreground">{name}</dt>
-          <dd className="text-xs text-muted-foreground leading-relaxed">{definition}</dd>
+    <dl>
+      {items.map(([term, text]) => (
+        <div key={term} className="grid sm:grid-cols-[13rem_1fr] gap-x-4 py-2 border-b border-border/50">
+          <dt className="font-medium text-foreground">{term}</dt>
+          <dd className="text-muted-foreground">{text}</dd>
         </div>
       ))}
     </dl>
   );
+}
+
+function Source({ href, children }: { href: string; children: ReactNode }) {
+  return <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{children}</a>;
 }
 
 export default function Methodology() {
@@ -213,302 +164,161 @@ function Body({ mf }: { mf: Manifest }) {
   const noise = mf.noise as unknown as Noise;
   const spatial = mf.spatial as unknown as Spatial | undefined;
   const backtest = (mf.forecast as unknown as { backtest?: Backtest } | undefined)?.backtest;
-  const { both, redfin_only, zhvi_only, no_data } = mf.coverage ?? {};
-  const oneOnly = (redfin_only ?? 0) + (zhvi_only ?? 0);
-  const total = (both ?? 0) + oneOnly + (no_data ?? 0);
+  const outliers = outlierCount(mf);
+  const { both = 0, redfin_only = 0, zhvi_only = 0, no_data = 0, no_sales_states = [] } = mf.coverage ?? {};
+  const areas = both + redfin_only + zhvi_only + no_data;
+
+  // The lowest tier also holds the ZIPs with no sale price, which have nothing to rate.
+  const unrated = Object.values(noise.tiers).reduce((sum, n) => sum + n, 0) - noise.reporting_zips;
+  const [fair, good, high] = noise.tier_n_implied;
+  const labelsWhere = (test: (c: Manifest["classing"][string]) => boolean) => list(Object.entries(mf.classing)
+    .filter(([metric, c]) => METRICS[metric] && test(c)).map(([metric]) => METRICS[metric].label));
+
+  const sections: [id: string, title: string, content: ReactNode][] = [
+    ["sources", "Data sources", <>
+      <p>Domapus combines two public datasets, both updated monthly.</p>
+      <Terms items={[
+        ["Redfin", <>Home sales, listings, prices and days on market for single-family homes, condos, co-ops,
+          townhouses and buildings with two to four units. ZIP code data covers a rolling three months,
+          currently {formatPeriodDay(mf.redfin.period_begin)} to {formatPeriodDay(mf.redfin.period_end)}.{" "}
+          <Source href="https://www.redfin.com/news/data-center/">Redfin Data Center</Source></>],
+        ["Zillow", <>The Zillow Home Value Index (ZHVI), an estimate of the typical home value in each area. It covers
+          single-family homes, condos and co-ops in the middle third of the market, and is smoothed and seasonally
+          adjusted. The current month is {formatPeriod(mf.zhvi.period_end)}.{" "}
+          <Source href="https://www.zillow.com/research/data/">Zillow Research</Source></>],
+      ]} />
+      <p>The two sources measure different things. Redfin&rsquo;s sale price describes the homes that sold. Zillow&rsquo;s
+        index estimates what a typical home is worth, whether or not it sold.</p>
+      {areas > 0 && <p>Of the {areas.toLocaleString()} ZIP codes on the map, {both.toLocaleString()} have data from both
+        sources, {(redfin_only + zhvi_only).toLocaleString()} from one source and {no_data.toLocaleString()} from
+        neither.{no_sales_states.length > 0 && <> Redfin does not currently publish sales data
+          for {list(no_sales_states.map(state => getStateName(state) ?? state))}.</>}</p>}
+    </>],
+
+    ["metrics", "Metric definitions", <>
+      <Terms items={DEFINITIONS.map(([metric, text]) => [METRICS[metric].label, text])} />
+      <p>Year-over-year changes compare each value with the same period one year earlier. Prices and counts change in
+        percent, shares in percentage points, days on market in days and months of supply in months. Month-over-month
+        changes are shown for home values only, because Redfin&rsquo;s three-month periods overlap from one month to the
+        next.</p>
+    </>],
+
+    ["colors", "Map colors", <>
+      <p>Each metric is divided into {mf.classes} color groups. The cutoffs are recalculated with every update and shown
+        in the legend, so the same color can stand for a different value from one month to the next. Gray means no data,
+        not zero.</p>
+      <Terms items={[
+        ["Equal percentage steps", labelsWhere(c => c.scheme === "log_equal_p1_p99")],
+        ["Equal numbers of ZIP codes", labelsWhere(c => c.scheme === "quantile")],
+        ["Equal steps from 0% to 100%", labelsWhere(c => c.scheme === "equal_interval_0_100")],
+      ]} />
+      <p>For {labelsWhere(c => c.break_gate === "rankable")}, only ZIP codes with about {noise.rankable_n_implied} or
+        more sales set the cutoffs, so a few unusual sales cannot shift the national scale. Every ZIP code with data is
+        still colored.</p>
+    </>],
+
+    ["reliability", "Small samples", <>
+      <p>Many ZIP codes have only a few sales in three months, and their numbers can move sharply from one update to the
+        next. Domapus shows a margin of error for median sale price and days on market. The true value falls within that
+        margin about two times out of three.</p>
+      <Table head={["Reliability of median sale price", "Margin of error", "Typical sales", "ZIP codes"]} rows={[
+        ["High", "Under 4%", `${high} or more`, noise.tiers["3"].toLocaleString()],
+        ["Good", "4% to 6%", `${good} to ${high - 1}`, noise.tiers["2"].toLocaleString()],
+        ["Fair", "6% to 10%", `${fair} to ${good - 1}`, noise.tiers["1"].toLocaleString()],
+        ["Low", "10% or more", `Under ${fair}`, (noise.tiers["0"] - unrated).toLocaleString()],
+        ["No sale price", "", "", unrated.toLocaleString()],
+      ]} />
+      <Terms items={[
+        ["Very uncertain", `The value is based on fewer than ${MIN_SAMPLE} sales or listings.`],
+        ["Gray change", `This period or the same period last year had fewer than ${MIN_SAMPLE} sales or listings.`],
+        ...(mf.redfin.odd_values ? [["Exclamation mark", <>The value is far outside the normal range, such as a median of
+          more than three years on the market. It is shown as reported, in gray, and left out of every
+          calculation.</>] as [string, ReactNode]] : []),
+      ]} />
+      <Detail title="How the margin of error is calculated">
+        <p>The margin is one standard error of the median, K / &radic;n, where n is the number of homes sold and K reflects
+          how widely prices vary within a ZIP code. K is estimated from the data with each update by comparing every
+          period with the periods three months before and after it, which share no sales. It is
+          currently {noise.K.toFixed(2)} for median sale price
+          {noise.per_metric?.median_dom && <> and {noise.per_metric.median_dom.K.toFixed(2)} for days on market</>}.</p>
+      </Detail>
+    </>],
+
+    ...(backtest ? [["forecast", "Home value forecast", <>
+      <p>The detail panel projects Zillow&rsquo;s typical home value over the next 12 months. The dashed line is the
+        central estimate and the shaded band is the likely range. The forecast describes the area, not the price of an
+        individual home.</p>
+      <p>The forecast starts from each ZIP code&rsquo;s most recent growth and assumes it gradually returns to that ZIP
+        code&rsquo;s average over the past three years.
+        {backtest.minimum_observations && <> A ZIP code needs at least {backtest.minimum_observations} months of Zillow
+          data to have one.</>}</p>
+      <p>We tested the method from {backtest.origins.evaluation} past starting dates and compared each forecast with what
+        happened.</p>
+      <Table head={["Months ahead", "Actual value inside the 80% range", "Average error", "Average error if values stayed flat"]}
+        rows={HORIZONS.map(h => [h, percent(backtest.coverage.empirical_quantiles[h]),
+          `${backtest.mae_log_x100[h].toFixed(1)}%`, `${backtest.naive_mae_log_x100[h].toFixed(1)}%`])} />
+      <p>The test uses Zillow&rsquo;s revised history, so errors at the time may have been larger. The forecast
+        is a statistical projection, not investment advice.</p>
+    </>] as [string, string, ReactNode]] : []),
+
+    ...(spatial && outliers !== null ? [["outliers", "Price outliers", <>
+      <p>Price outliers are ZIP codes where the median sale price differs sharply from the areas around them. The current
+        update has {outliers.toLocaleString()}: {spatial.class_counts.LH} priced well below their surroundings
+        and {spatial.class_counts.HL} priced well above.</p>
+      <p>Each ZIP code is compared with its {spatial.k_shipped} nearest neighbors. Only ZIP codes with a margin of error
+        under {percent(noise.rankable_rse)} are compared
+        {spatial.max_neighbour_km && <>, and those whose neighbors are more than {spatial.max_neighbour_km} km away are
+          left out</>}. That leaves {spatial.n.toLocaleString()} ZIP codes.</p>
+      <Detail title="How outliers are identified">
+        <p>We use local Moran&rsquo;s I on the logarithm of median sale price, tested against{" "}
+          {spatial.permutations.toLocaleString()} random rearrangements, with the share of false positives held
+          to {percent(spatial.fdr_q)}. A ZIP code that no longer qualifies keeps its label for one more month, so the
+          labels do not flicker.</p>
+      </Detail>
+    </>] as [string, string, ReactNode]] : []),
+
+    ["revisions", "Revisions", <>
+      <p>Both sources revise past data. Redfin adjusts its most recent figures for sales that have not been recorded yet,
+        then updates them as records arrive. Zillow recalculates its full index history every month. Each Domapus update
+        replaces the full history, so past values can differ from those shown earlier.</p>
+      <p>In May 2026, Redfin changed two definitions. The share of homes sold above list price is now measured against the
+        original list price instead of the most recent one, and median list price now covers new listings instead of all
+        active listings. Redfin applied both changes to its full history, so the charts here are consistent, but they
+        differ from figures published before June 2026.</p>
+    </>],
+
+    ["limitations", "Limitations", <>
+      <ul className="list-disc pl-5 space-y-2">
+        <li>The data describes areas. It is not an appraisal of any individual home.</li>
+        <li>Median prices are not adjusted for the size, age or condition of the homes sold. A median can change because
+          different homes sold, not because values changed.</li>
+        <li>The map uses Census ZIP Code Tabulation Areas, which approximate postal ZIP codes. ZIP codes used only for PO
+          boxes or single buildings are not shown.</li>
+        <li>Margins of error cover sample size only. They do not cover reporting delays or later revisions.</li>
+      </ul>
+    </>],
+  ];
 
   return (
     <>
       <h1 className="text-2xl font-bold mb-2 text-foreground">Methodology</h1>
-      <p className="text-sm text-muted-foreground mb-6 leading-relaxed">This document describes how the values shown
-        on the map are produced, how precise they are, and what they cannot be used for. Every figure is read from
-        the release that built the current map rather than transcribed, so this page cannot describe a release other
-        than the one on screen.</p>
+      <p className="text-sm text-muted-foreground mb-6 leading-relaxed">Where the numbers on Domapus come from, how they
+        are calculated and how reliable they are.</p>
 
       <nav aria-label="Contents" className="mb-10 rounded-md border border-border bg-card px-4 py-3">
-        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">Contents</p>
-        <ol className="space-y-1">
-          {SECTIONS.map((_, index) => (
-            <li key={index} className="text-sm">
-              <a href={`#s${index + 1}`} className="text-foreground/80 hover:text-foreground hover:underline">
-                <SectionTitle n={index + 1} />
-              </a>
+        <ul className="grid sm:grid-cols-2 gap-x-4 gap-y-1 text-sm">
+          {sections.map(([id, title]) => (
+            <li key={id}>
+              <a href={`#${id}`} className="text-foreground/80 hover:text-foreground hover:underline">{title}</a>
             </li>
           ))}
-        </ol>
+        </ul>
       </nav>
 
-      <Section n={1} intro={[
-        <>The map draws on two sources. Redfin supplies transaction statistics (sale prices, sale counts, listings
-          and days on market) for a rolling three-month window,
-          currently {mf.redfin.period_begin} to{" "}{mf.redfin.period_end}. Zillow supplies the Home Value Index
-          (ZHVI), a modelled estimate of the value of a typical home, for the calendar month
-          ending {mf.zhvi.period_end}.</>,
-        "The two are on different clocks and are not interchangeable. A Redfin figure describes homes that actually sold in a three-month period. A ZHVI figure describes what a typical home in the area is estimated to be worth, whether or not it sold. Where the panel shows both, it names the source. Zillow also re-scales each ZIP's whole index history every month, so a past month's dollar value can differ by a percent or two from what this site showed before; rates of change are unaffected, but dollar figures, the forecast's included, move with it.",
-        "Geography is the ZIP Code Tabulation Area (ZCTA), the U.S. Census Bureau's areal approximation of a postal ZIP code. It is not the ZIP code itself; see section 7.",
-      ]}>
-        <Detail intro={[
-          "The Redfin window is calendar-aligned and therefore runs 89 to 92 days depending on the months it spans. No single day count describes it and none is published. Consecutive windows overlap by two thirds, which is why Redfin publishes no month-over-month change at ZIP level and why this site does not compute one: it would be dominated by the overlap and by seasonality, neither of which is a market movement.",
-          "ZHVI is the smoothed, seasonally adjusted series, on true calendar months, so its month-over-month change is the quantity that name implies.",
-          "Every year-over-year figure on this site is recomputed from published levels at a twelve-month lag, in each metric's own unit: percent for prices and counts, percentage points for shares, and whole days or months for days-on-market and months-of-supply. Redfin publishes the last two as differences whose scale has changed between releases (days on market moved from a difference multiplied by 100 to whole days in August 2026), so recomputing means those columns are never read.",
-        ]} />
-      </Section>
+      {sections.map(([id, title, content]) => <Section key={id} id={id} title={title}>{content}</Section>)}
 
-      <Section n={2} intro={[
-        <>The map uses {mf.classes} colours. Each metric has {mf.classes - 1}{" "}boundary values that assign a ZIP
-          to one of them, recomputed every release and published alongside the data. The legend shows the boundaries
-          in use.</>,
-        "Boundaries are chosen per metric family rather than uniformly. Prices are approximately log-normal, so they are cut at equal intervals on a logarithmic scale, which preserves the ratio between classes. Counts are cut at quantiles, because rank is what a reader compares. A share of sales is cut at equal intervals over its real zero-to-one-hundred domain. Where many ZIPs share one value, as when a large share sold exactly one home, two boundaries can coincide and the class between them is empty; the legend draws it as a sliver rather than hiding it.",
-        <>Which ZIPs are allowed to <em>set</em> the boundaries is not the same question as which ZIPs
-          are <em>assigned</em> a colour. Every ZIP with a value is assigned one. For metrics that are sample
-          estimates, only ZIPs with enough transactions to be precise contribute to the boundaries, so that a median
-          computed from four sales cannot move the national scale. For metrics that are exact counts there is no
-          sampling error to guard against, and every reporting ZIP contributes.</>,
-      ]}>
-        <Detail intro={[
-          "The class count is measured rather than chosen. The ramp is resampled from a twelve-colour source at equal arc length in CIELAB, and it has a fixed amount of contrast to spend: about 84 units of perceptual distance, bounded by how far lightness can travel between the palest and darkest usable fill. More classes divide the same budget into thinner slices.",
-          "So the build does not ask whether adjacent colours differ. It measures how many classes apart two ZIPs must be before every reader, including all three types of colour-vision deficiency, can see that they differ, and it rejects any class count where that distance is a larger share of the range than the seven-class ramp gave. At fourteen classes it is two classes, or 14.3% of the range, which is the same guarantee seven classes gave at one class apart. A reader with colour-vision deficiency resolves about seven bands, as before; everyone else resolves fourteen. Fifteen classes needs three, and is rejected. The ramp is also rejected if its lightness is not monotone, so it survives greyscale printing.",
-          "Anchoring matters for the logarithmic scales. Equal classes spread over the observed minimum to maximum place most ZIPs in two colours, because a single very low and a single very high sale set the range. The anchors are the 1st and 99th percentiles; values outside them clamp to the end classes, so no ZIP is dropped.",
-          "Restricting the boundaries for sample estimates has a measurable selection effect, since ZIPs with few transactions are cheaper on average. It is reported in the release manifest.",
-        ]} />
-      </Section>
-
-      <Section n={3} intro={[
-        "A median sale price computed from four sales and one computed from four hundred are not equally reliable, and treating them as though they were is the most common defect in maps of this kind. Each ZIP therefore carries an estimated margin of error alongside its median, shown when you hover a ZIP or open its detail panel.",
-        <>The margin narrows as the number of sales grows, in proportion to the square root of that number. On this
-          release, a relative margin of{" "}{(noise.rankable_rse * 100).toFixed(0)}% corresponds to
-          about{" "}{noise.rankable_n_implied} sales.{" "}
-        {noise.rankable_zips.toLocaleString()} of{" "}{noise.reporting_zips.toLocaleString()} reporting ZIPs
-          reach that precision.</>,
-        "That threshold decides two things, so it is stated once: which ZIPs may set the colour boundaries for a sample estimate (section 2), and which are eligible for the outlier analysis (section 5).",
-        "The same margin applies to change. A year-over-year change in median sale price or days on market compares two samples, each with its own error. When the change is smaller than twice their combined standard error, its arrow is drawn grey rather than green or red: the direction is shown, but it could be sampling variation. The same rule greys a gap between two ZIPs in the comparison view. Other metrics have no sampling model, so their arrows keep their colour.",
-      ]}>
-        <Table n="1" head={["Class", "Relative margin of error", "Sales implied", "ZIPs"]}
-          caption="Precision classes. The cut is on relative margin of error; the sales column is what that implies at this release's scale constant and moves when the constant moves."
-          rows={[
-            ["3", "High", "under 4%", `${noise.tier_n_implied[2]}+`],
-            ["2", "Good", "4 to 6%", `${noise.tier_n_implied[1]}+`],
-            ["1", "Fair", "6 to 10%", `${noise.tier_n_implied[0]}+`],
-            ["0", "Low", "10% or more", `under ${noise.tier_n_implied[0]}`],
-          ].map(([tier, ...cells]) => [...cells, noise.tiers[tier]?.toLocaleString() ?? "n/a"])}
-        />
-        <p>Precision is <strong>not</strong> encoded in the fill colour. It was, until the distortion was measured.
-          Dimming the low-precision ZIPs moved their apparent lightness by up to four class steps on a scale whose
-          meaning <em>is</em> lightness, and it fell on rural ZIPs, which the same data shows to be genuinely
-          cheaper. Both errors ran the same direction. Precision is now reported as a number, where a number can be
-          read.</p>
-        <Detail intro={[
-          <>The standard error of a sample median is <code>K / sqrt(n)</code> in logarithms,
-            where <code>n</code> is the number of sales and{" "}<code>K</code> is a scale constant equal
-            to{" "}<code>1.2533 × sd(log x)</code>. <code>K</code> is fitted from the data rather than assumed, by
-            differencing each period against the average of the periods either side of it: local price trend cancels
-            in that difference and the residual is sampling variation. The fitted value on this release
-            is <strong>K = {noise.K}</strong> for median sale price.</>,
-          <>The fit uses a lag of {noise.K_lag_used} periods. Redfin's ZIP window is a rolling three months, so
-            consecutive rows share two thirds of their transactions and their errors are correlated; the estimator
-            assumes independence and at shorter lags recovers only a fraction of the true constant.
-            Lag {noise.K_lag_used} is the first with no shared transactions. Beyond it the assumption that prices
-            move locally in a straight line begins to degrade.</>,
-        ]}>
-          <SeriesTable n="2" head="Lag"
-            caption="Fitted scale constant K by lag, in periods. A constant that plateaus is the evidence the fit measures sampling noise rather than price trend."
-            keys={noise.K_lag.map((_, index) => String(index + 1))}
-            series={[["K", (lag) => noise.K_lag[Number(lag) - 1].toFixed(4)]]}
-          />
-          <Paragraphs items={[
-            <>K at lag {noise.K_lag_used + 1} is {noise.plateau_ratio.toFixed(3)}{" "}times the shipped value. A
-              constant that kept climbing with lag would indicate the fit was capturing trend.</>,
-            <>Refitting K separately within sample-size buckets tests the assumed functional form:
-              if <code>1/sqrt(n)</code> holds, K should be roughly flat across them.</>,
-          ]} />
-          <SeriesTable n="3" head="Sales"
-            caption="Scale constant K refitted within sample-size buckets. Thin buckets carry the highest values, so a single pooled constant understates the margin of error for the ZIPs that need it widest. A per-quartile or per-metro constant is the first refinement."
-            keys={Object.keys(noise.K_by_sample_size)}
-            series={[["K", (bucket) => noise.K_by_sample_size[bucket]?.toFixed(4) ?? "n/a"]]}
-          />
-          <p>Each statistic is fitted separately. The dispersion of log days-on-market has no relationship to the
-            dispersion of log price, so reusing one constant would be wrong by the ratios below.</p>
-          <Table n="4" head={["Series", "K"]}
-            caption="Fitted scale constant by series."
-            rows={[
-              ["Median sale price", noise.K.toFixed(4)],
-              ...Object.entries(noise.per_metric ?? {}).map(([m, v]) => [m, v.K.toFixed(4)]),
-            ]}
-          />
-        </Detail>
-      </Section>
-
-      {backtest && (
-        <Section n={4} intro={[
-          "The detail panel shows a projection of the Zillow index twelve months ahead, with a shaded band around it. The line is the central estimate. The band is the range that historically contained the outcome as often as its label claims. It projects the index, not sale prices, and not any individual property.",
-          <>The model is an autoregression on monthly growth in the logarithm of the index, equivalent to a damped
-            local trend. It was tested by refitting it at {backtest.origins.total} historical points and comparing
-            its projections against what actually happened.</>,
-          "The band's width is calibrated from those historical errors rather than assumed. Table 5 shows why that matters: the conventional construction, which scales the one-step error by the square root of the horizon, is correct for a random walk and is not correct here.",
-        ]}>
-          <SeriesTable n="5" head="Method" keys={HORIZONS} horizon
-            caption={`Share of outcomes falling inside a nominal 80% band, by construction method and horizon in months, over ${backtest.origins.evaluation} evaluation origins. A well-calibrated band reads 80%.`}
-            series={[
-              ["Random walk, sigma × sqrt(h)", h => pct(backtest.coverage.random_walk_sqrt_h[h])],
-              ["Autoregression, closed form", h => pct(backtest.coverage.ar1_closed_form[h])],
-              ["Empirical quantiles (published)", h => pct(backtest.coverage.empirical_quantiles[h])],
-            ]}
-          />
-          <SeriesTable n="6" head="Measure" keys={HORIZONS} horizon
-            caption="Forecast accuracy against a naive benchmark that carries the last observed value forward. Mean absolute error is in logarithms, multiplied by 100. A scaled error below 1.0 indicates the model beats the benchmark."
-            series={[
-              ["Model, mean abs. log error ×100", h => backtest.mae_log_x100[h]],
-              ["Naive benchmark", h => backtest.naive_mae_log_x100[h]],
-              ["Mean absolute scaled error", h => backtest.mase[h]],
-            ]}
-          />
-          <p className="text-xs italic text-muted-foreground">These are statistical extrapolations of a third-party
-            index with measured error bands. They are not investment advice.</p>
-          <Detail intro={[
-            <>An autoregression on growth is ARIMA(1,1,0) with a constant, and stating that equivalence is what
-              makes the closed form usable: it runs in microseconds per ZIP where a general implementation takes
-              milliseconds, over {backtest.eligible_zips.toLocaleString()} ZIPs.</>,
-            "Most of the gap in Table 5 comes from using a random-walk variance for a model that is not a random walk. Empirical calibration closes the remainder, which is non-normality of the residuals.",
-            <>The {backtest.origins.total} origins are worth
-              approximately{" "}{backtest.origins.effective_independent} independent ones. Origins are quarterly and
-              the longest horizon is twelve months, so the evaluation windows overlap by nine. Quoting the nominal
-              count would overstate the evidence roughly fourfold.</>,
-            <>The headline runs over the{" "}{backtest.eligible_zips.toLocaleString()} ZIPs with at
-              least{" "}
-            {backtest.eligibility_at_origin
-              ? `${backtest.minimum_observations} months available at each forecast origin`
-              : "five years of history"}
-            {" rather than the "}{backtest.complete_history_zips.toLocaleString()} with
-              complete history. Complete history is a survivorship filter that selects large, established,
-              continuously transacting markets, so reporting it as the headline would flatter the model.</>,
-          ]}>
-            {backtest.eligibility_at_origin && <p>Each historical fit uses the same observation-count tiers as production. Calibration outcomes finish
-              before evaluation begins; a twelve-month gap between the two sets of origins prevents future outcomes
-              entering calibration.</p>}
-            <p>Zillow revises the index retroactively across its whole history between releases, so what the
-              backtest observes at each origin is not what was observable at the time. The errors above are
-              therefore optimistic by an unknown amount. Each monthly vintage is archived from this release onward,
-              which will make a genuine point-in-time evaluation possible.</p>
-          </Detail>
-        </Section>
-      )}
-
-      {spatial && (
-        <Section n={5} intro={[
-          "House prices are strongly geographically clustered: expensive ZIPs sit next to expensive ZIPs almost everywhere. The map already shows that. What it cannot show is the exception: a ZIP whose price disagrees with the ZIPs immediately around it.",
-          <>The optional overlay marks those exceptions and only those. On this release there
-            are {outlierCount(mf)?.toLocaleString()} of them out of{" "}{spatial.n.toLocaleString()} eligible
-            ZIPs: {spatial.class_counts.LH}{" "}that are cheap for their surroundings
-            and {spatial.class_counts.HL}{" "}that are expensive for theirs.</>,
-          "Only ZIPs that reach the precision threshold in section 3 are eligible. Below it, sampling variation alone will push a ZIP's median away from its neighbourhood, which is indistinguishable from being an outlier.",
-        ]}>
-          <SeriesTable n="7" head="Class"
-            caption="Local association classes and the median number of sales in each. Under the eligibility restriction the classes no longer separate by sample size, which is what makes the surviving outliers attributable to geography rather than to noise."
-            keys={Object.keys(spatial.class_counts)}
-            series={[
-              ["ZIPs", (key) => spatial.class_counts[key].toLocaleString()],
-              ["Median sales", (key) => spatial.lisa_median_n_by_class[key] ?? "n/a"],
-            ]}
-          />
-          <Detail intro={[
-            <>The statistic is the local Moran's I, computed over the{" "}{spatial.k_shipped} nearest neighbours
-              among the{" "}{spatial.n.toLocaleString()} eligible ZIPs. The median distance to
-              the {spatial.k_shipped}th neighbour is{" "}{spatial.median_8th_neighbour_km} km.</>,
-            "Eligibility rebuilds the neighbour graph rather than filtering rows from a graph built over everything, because the nearest neighbours among eligible ZIPs are considerably further apart than among all of them. No figure computed without the restriction carries over.",
-            "Run without the restriction, the two outlier classes had a handful of sales each while the cluster classes had dozens. That is the signature of sampling noise producing apparent outliers: a small sample pushed away from its neighbourhood mean is the definition of one.",
-            "Global Moran's I depends on the number of neighbours counted, so a single value without its weighting is not interpretable.",
-          ]}>
-            <SeriesTable n="8" head="Neighbours"
-              caption="Global Moran's I for median sale price, by neighbour count."
-              keys={Object.keys(spatial.moran_I_by_k)}
-              series={[["Moran's I", (key) => spatial.moran_I_by_k[key]]]}
-            />
-            <Paragraphs items={[
-              <>Nearest-neighbour weights are asymmetric, which invalidates the closed-form variance, so all
-                inference is by permutation:{" "}{spatial.permutations.toLocaleString()} conditional permutations with
-                Benjamini-Hochberg false-discovery control at q
-                ={" "}{spatial.fdr_q}. {spatial.bh_significant.toLocaleString()} ZIPs clear it.</>,
-              <>Family-wise error control by the Bonferroni correction is not merely conservative here but
-                unattainable. The required threshold is{" "}{spatial.bonferroni_threshold.toExponential(2)}, while the
-                smallest p-value obtainable from {spatial.permutations.toLocaleString()}{" "}permutations
-                is {(1 / (spatial.permutations + 1)).toExponential(2)}. Attaining it would require
-                approximately{" "}{spatial.permutations_for_bonferroni.toLocaleString()} permutations.</>,
-              "Two qualifications. This is descriptive clustering with a permutation screen, not a hypothesis test: the null being tested is complete spatial randomness, which the global statistic rejects everywhere. And Benjamini-Hochberg under spatial dependence is valid under positive regression dependency, which is an assumption rather than an established fact.",
-            ]} />
-          </Detail>
-        </Section>
-      )}
-
-      <Section n={6}>
-        <p>Redfin rebuilt its data pipeline in May 2026 and unified two previously separate trackers. Most series
-          were unaffected. Two were redefined, and comparing them against values published before June 2026 compares
-          different quantities.</p>
-        <BoldList items={[
-          ["Share sold above list price", <> is now measured against the original list price rather
-            than the most recent one. A home listed at $500,000, reduced to $450,000 and sold at $460,000 counts as
-            below list under the new definition and above list under the old one. The share moves for reasons
-            unrelated to market conditions.</>],
-          ["Median new listing price", <> narrowed to newly listed homes only, where it previously
-            covered all active inventory. New listings differ in composition from the standing stock, and the
-            rebuilt series runs approximately $8,000 below the old one.</>],
-        ]} />
-        <p>This is an upstream definition change, not a data error and not a market movement. Redfin restated the
-          full history of both series under the new definitions, so each history chart here is consistent with
-          itself and carries no break. Figures quoted elsewhere from before the rebuild measure the old
-          quantity.</p>
-      </Section>
-
-      <Section n={7}>
-        <p>The following are properties of the data and the method, not defects to be fixed.</p>
-        <BoldList items={[
-          ["This is not a valuation of any individual property.", <> Every figure describes an area.
-            Condition, size, lot, age and street are not controlled for, so two homes in the same ZIP can differ
-            from its median by more than ZIPs differ from each other.</>],
-          ["A ZCTA is not a ZIP code.", <> Postal ZIP codes are delivery routes, not areas; the Census
-            Bureau's tabulation areas approximate them from block-level assignments. Some ZIP codes, such as
-            post-office boxes and single-building codes, have no tabulation area and cannot be drawn.</>],
-          ["A ZIP is not a neighbourhood.", <> Boundaries follow postal logistics, not housing
-            markets. A single ZIP frequently spans areas that no local buyer would treat as one market.</>],
-          ["The Redfin window is three months, not one.", <> A change between consecutive published
-            windows reflects one month of new transactions against two months carried over.</>],
-          ["Coverage is not universal.", <>
-            {mf.coverage ? (
-              <> Of the {total.toLocaleString()} tabulation areas drawn,{" "}
-                {(both ?? 0).toLocaleString()} are reported by both sources,{" "}
-                {oneOnly.toLocaleString()} by only one, and{" "}
-                {(no_data ?? 0).toLocaleString()} by neither.</>
-            ) : (
-              <> Some areas are reported by only one source and some by neither.</>
-            )}{" "}
-            Areas reported by neither are drawn in grey, which is not the same as a
-            value of zero.</>],
-          ["Sale prices are not quality-adjusted.", <> A change in the median can reflect a change in
-            which homes sold rather than a change in what homes are worth. The Zillow index attempts to control for
-            this; Redfin's median does not.</>],
-          ["The precision estimate covers sampling only.", <> It does not cover reporting lags,
-            coverage differences between metropolitan areas, or revisions by either source.</>],
-        ]} />
-      </Section>
-
-      <Section n={8}>
-        <Glossary terms={[
-          ["n", "Number of closed sales in a ZIP over the reference window."],
-          ["K", <>Scale constant in the standard error of a median, equal to{" "}
-            <code>1.2533 × sd(log x)</code>. Fitted per series, per release.</>],
-          ["RSE", "Relative standard error. The estimated margin of error expressed as a share of the estimate."],
-          ["h", "Forecast horizon, in months."],
-          ["MASE", "Mean absolute scaled error. Forecast error divided by the error of a benchmark that carries the last value forward. Below 1.0 beats it."],
-          ["ZHVI", "Zillow Home Value Index. A modelled estimate of the value of a typical home in an area, published monthly, smoothed and seasonally adjusted."],
-          ["ZCTA", "ZIP Code Tabulation Area. The Census Bureau's areal approximation of a postal ZIP code."],
-          ["Moran's I", "A measure of whether nearby areas hold similar values. Positive means similar values cluster together."],
-          ["FDR", <>False discovery rate. The expected share of flagged results that are false positives,
-            controlled here at q = {spatial?.fdr_q ?? "n/a"}.</>],
-          ["YoY", "Year over year. Change against the same reference period twelve months earlier, recomputed from published levels."],
-        ]} />
-      </Section>
-
-      <p className="mt-12 pt-4 border-t border-border text-xs text-muted-foreground">Release
-        generated {mf.generated_utc}. Figures on this page are read from that release's manifest at page load.</p>
+      <p className="pt-4 border-t border-border text-xs text-muted-foreground">
+        Updated {formatPeriodDay(mf.generated_utc.slice(0, 10))}</p>
 
       <BackToMap className="mt-6" />
     </>
