@@ -28,7 +28,7 @@ function fixture(names: string[]) {
 it.each([
   { mode: "detail" as const, metric: "median_sale_price", label: "Median Sale Price",
     names: ["median_sale_price", "homes_sold"], placeholders: 2, values: 1 },
-  { mode: "compare" as const, metric: "zhvi", label: "Typical Home Value",
+  { mode: "compare" as const, metric: "zhvi", label: "Typical Home Value (ZHVI)",
     names: ["zhvi"], placeholders: 3, values: 2 },
 ])("fills $mode placeholders in place", async ({ mode, metric, label, names, placeholders, values }) => {
   const { store, merged, props: base } = fixture(names);

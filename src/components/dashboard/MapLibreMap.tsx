@@ -89,7 +89,7 @@ function createMap(container: HTMLElement, initial: MapProps) {
   const span = DEFAULT_BOUNDS[1][0] - DEFAULT_BOUNDS[0][0];
   // At z2 the tiles omit subpixel ZIPs. Relax the z3 floor only to fit the lower 48 on narrow screens.
   const fitZoom = Math.log2((Math.max(1, container.clientWidth * 0.92) * 360) / (512 * span));
-  return new maplibregl.Map({
+  const map = new maplibregl.Map({
     container,
     minZoom: Math.max(2, Math.min(3, fitZoom)),
     maxZoom: 12, // Tiles stop at z10. Re-tile before raising this past 14.
@@ -98,6 +98,9 @@ function createMap(container: HTMLElement, initial: MapProps) {
       : { bounds, fitBoundsOptions: { padding: padding(container), maxZoom: 11 } }),
     attributionControl: false,
   });
+  // Stronger than the default 1/100, which felt stiff on a trackpad. Mouse wheels keep their own rate.
+  map.scrollZoom.setZoomRate(1 / 65);
+  return map;
 }
 
 type Flag = Record<string, boolean | number>;

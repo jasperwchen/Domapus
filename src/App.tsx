@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, lazy, Suspense, type CSSProperties } from 'react';
 import { Toaster } from "@/components/ui/toaster";
-import { Provider as TooltipProvider } from "@radix-ui/react-tooltip";
 import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import { MapPresence } from "@/lib/map-presence";
 import NotFound from "./pages/NotFound";
@@ -38,12 +37,12 @@ const App = () => {
   }, []);
 
   return (
-    <TooltipProvider>
+    <>
       <Toaster />
       <BrowserRouter basename={basename}>
         <Pages />
       </BrowserRouter>
-    </TooltipProvider>
+    </>
   );
 };
 

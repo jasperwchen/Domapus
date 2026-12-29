@@ -11,7 +11,7 @@ describe('MetricSelector', () => {
 
   it('offers exactly the eight painted metric keys and labels', () => {
     expect(PAINTED_LABELS).toEqual({
-      zhvi: 'Typical Home Value',
+      zhvi: 'Typical Home Value (ZHVI)',
       median_sale_price: 'Median Sale Price',
       median_ppsf: 'Median Price per Sq Ft',
       homes_sold: 'Homes Sold',

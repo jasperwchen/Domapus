@@ -1,18 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { ChevronDown, HelpCircle } from "lucide-react";
-import * as Tooltip from "@radix-ui/react-tooltip";
+import { ChevronDown } from "lucide-react";
+import { HelpNote } from "@/components/ui/help-note";
 import { getMetricLabel } from "@/lib/metrics";
 import { formatLegendValue, hasLegendBreaks, NO_DATA_LABEL, tickAt } from "@/lib/legend-format";
 import { CHOROPLETH_COLORS, CHOROPLETH_GRADIENT_STOPS, NO_DATA_COLOR } from "@/lib/choropleth";
 import { OUTLIER_COLORS } from "@/lib/choropleth-painter";
-
-const TOOLTIP_CLASS = "z-50 overflow-hidden rounded-md border bg-popover px-3 py-1.5 text-sm " +
-  "text-popover-foreground shadow-md animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out " +
-  "data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 " +
-  "data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 " +
-  "data-[side=top]:slide-in-from-bottom-2";
 
 interface LegendProps {
   selectedMetric: string;
@@ -99,7 +93,7 @@ export function Legend({
 
   if (isMobile) {
     return (
-      <div className="bg-card/95 backdrop-blur-sm shadow-lg border border-border rounded-lg p-3 w-[184px]">
+      <div className="bg-card/95 backdrop-blur-sm shadow-lg border border-border rounded-lg p-3 w-[204px]">
         <button
           type="button"
           onClick={() => setCollapsed((c) => !c)}
@@ -234,7 +228,7 @@ function ToggleRow({
     );
   }
   return (
-    <div className="flex items-center gap-2">
+    <div className="relative flex items-center gap-2">
       {input}
       <label
         htmlFor={id}
@@ -242,19 +236,7 @@ function ToggleRow({
       >
         {label}
       </label>
-      <Tooltip.Provider>
-        <Tooltip.Root>
-          <Tooltip.Trigger asChild>
-            <button type="button" aria-label={`About ${label}`}
-              className="shrink-0 rounded-full text-muted-foreground/70 cursor-help focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
-              <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </Tooltip.Trigger>
-          <Tooltip.Content sideOffset={4} className={TOOLTIP_CLASS} side="top">
-            <p className="w-[240px] text-xs leading-snug">{help}</p>
-          </Tooltip.Content>
-        </Tooltip.Root>
-      </Tooltip.Provider>
+      <HelpNote label={`About ${label}`} className="bottom-full top-auto mb-1 mt-0 w-full">{help}</HelpNote>
     </div>
   );
 }

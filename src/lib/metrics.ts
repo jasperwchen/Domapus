@@ -40,7 +40,7 @@ function metricTable(rows: MetricRow[], painted = false): Record<string, MetricI
 
 export const METRICS: Record<string, MetricInfo> = {
   zhvi: {
-    key: "zhvi", label: "Typical Home Value", format: "price",
+    key: "zhvi", label: "Typical Home Value (ZHVI)", format: "price",
     momKey: "zhvi_mom", momFormat: "percent",
     yoyKey: "zhvi_yoy", yoyFormat: "percent", painted: true,
   },

@@ -26,7 +26,7 @@ export function MetricSelector({ selectedMetric, onMetricChange, onOpen }: Metri
         }}>
         <SelectTrigger
           // Full width on the mobile row; fixed in the desktop header, which is crowded.
-          className="w-full md:w-36 lg:w-52 h-9 text-sm px-3 justify-between shrink-0"
+          className="w-full md:w-36 lg:w-[222px] h-9 text-sm px-3 justify-between shrink-0"
           aria-label="Select visualization metric"
         >
           <div className="flex-1 text-left truncate pr-2">

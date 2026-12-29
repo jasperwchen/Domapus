@@ -29,6 +29,7 @@ export class FakeMap {
   setFeatureState = vi.fn(({ id }: { id: string; source?: string }, value: Record<string, unknown>) => {
     this.state.set(id, { ...this.state.get(id), ...value });
   });
+  scrollZoom = { setZoomRate: vi.fn() };
   flyTo = vi.fn();
   easeTo = vi.fn();
   project = vi.fn(() => ({ x: 0, y: 0 }));

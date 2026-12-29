@@ -2,9 +2,10 @@ import { useState, useMemo, useEffect, useRef, type ReactNode } from "react";
 import { useLatest } from "@/hooks/use-latest";
 import { ZipData } from "../map/types";
 import {
-  Check, Circle, Download, FileImage, Search, X, Settings2, Microscope, Palette, Info,
+  Check, Circle, Download, FileImage, Search, X, Settings2, Microscope, Palette,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HelpNote } from "@/components/ui/help-note";
 import { Modal } from "@/components/ui/modal";
 import * as RadioGroup from "@radix-ui/react-radio-group";
 import { Root as Label } from "@radix-ui/react-label";
@@ -71,18 +72,17 @@ function announceDone() {
   });
 }
 
-function Section({ icon: Icon, title, short, info, infoRef, children }: {
+function Section({ icon: Icon, title, short, info, children }: {
   icon: typeof Download;
   title: string;
   short?: string;
   info?: ReactNode;
-  infoRef?: React.RefObject<HTMLDivElement>;
   children: ReactNode;
 }) {
   const heading = "flex items-center gap-2 text-xs md:text-sm font-medium";
   return (
     <div className="min-w-0 space-y-2 md:space-y-3">
-      <div ref={infoRef} className={infoRef ? `relative ${heading}` : heading}>
+      <div className={`relative ${heading}`}>
         <Icon className="h-3.5 w-3.5 shrink-0" />
         {short && <span className="md:hidden">{short}</span>}
         <span className={short ? "hidden md:inline" : undefined}>{title}</span>
@@ -141,8 +141,6 @@ export function ExportSidebar(props: ExportSidebarProps) {
   const { allZipData, selectedMetric, breaks, classing, onClose, zhviPeriod } = props;
   const [regionScope, setRegionScope] = useState<"national" | "state" | "metro">("national");
   const [colorScale, setColorScale] = useState<"national" | "region">("national");
-  const [scaleInfoOpen, setScaleInfoOpen] = useState(false);
-  const scaleInfoRef = useRef<HTMLDivElement>(null);
   const [selectedState, setSelectedState] = useState("");
   const [selectedMetro, setSelectedMetro] = useState("");
 
@@ -179,19 +177,17 @@ export function ExportSidebar(props: ExportSidebarProps) {
     el?.scrollIntoView?.({ block: "nearest" });
   }, [activeMetro, isMetroListOpen]);
 
-  const latest = useLatest({ isExporting, isMetroListOpen, scaleInfoOpen, onClose });
+  const latest = useLatest({ isExporting, isMetroListOpen, onClose });
   useEffect(() => {
     function outside(event: MouseEvent) {
       const target = event.target as Node;
       if (metroContainerRef.current && !metroContainerRef.current.contains(target)) setIsMetroListOpen(false);
-      if (scaleInfoRef.current && !scaleInfoRef.current.contains(target)) setScaleInfoOpen(false);
     }
     function escape(event: KeyboardEvent) {
-      const { isExporting, isMetroListOpen, scaleInfoOpen, onClose } = latest.current;
+      const { isExporting, isMetroListOpen, onClose } = latest.current;
       if (event.key !== "Escape" || isExporting || event.defaultPrevented) return;
       event.preventDefault();
       if (isMetroListOpen) setIsMetroListOpen(false);
-      else if (scaleInfoOpen) setScaleInfoOpen(false);
       else onClose();
     }
     document.addEventListener("mousedown", outside);
@@ -278,7 +274,6 @@ export function ExportSidebar(props: ExportSidebarProps) {
 
     setIsExporting(true);
     setIsMetroListOpen(false);
-    setScaleInfoOpen(false);
 
     try {
       const { canvas, links, period } = await printStageRef.current.exportToCanvas();
@@ -432,20 +427,12 @@ export function ExportSidebar(props: ExportSidebarProps) {
   }
 
   const scaleInfo = (
-    <>
-      <button type="button" aria-label="About the color scale" aria-expanded={scaleInfoOpen}
-        onClick={() => setScaleInfoOpen(o => !o)} className="-ml-1 text-muted-foreground hover:text-foreground">
-        <Info className="h-3.5 w-3.5" />
-      </button>
-      {scaleInfoOpen && (
-        <div role="note" className="absolute left-0 top-full z-20 mt-1 w-60 space-y-1.5 rounded-md border bg-popover p-3 text-xs font-normal leading-snug text-popover-foreground shadow-md">
-          <p><strong>National:</strong> Based on national values, true across U.S.</p>
-          <p>
-            <strong>{areaWord}:</strong> Based on {areaWord} values, shows differences within the selected area.
-          </p>
-        </div>
-      )}
-    </>
+    <HelpNote label="About the color scale">
+      <p><strong>National:</strong> Based on national values, true across U.S.</p>
+      <p>
+        <strong>{areaWord}:</strong> Based on {areaWord} values, shows differences within the selected area.
+      </p>
+    </HelpNote>
   );
 
   return (
@@ -501,7 +488,7 @@ export function ExportSidebar(props: ExportSidebarProps) {
                 )}
 
                 <Section icon={Palette} title="Color scale" short="Scale"
-                  info={scaleInfo} infoRef={scaleInfoRef}>
+                  info={scaleInfo}>
                   <Radios value={scaleEnabled ? colorScale : "national"} change={setColorScale}
                     scale disabled={!scaleEnabled} options={{ national: "National", region: areaWord }} />
                 </Section>
