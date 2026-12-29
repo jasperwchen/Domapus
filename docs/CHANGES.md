@@ -6,7 +6,7 @@ the space it needs. Do not reduce it to an outcome or impose a few-line limit.
 
 Keep one substantive account of each change. Remove duplicate summaries and routine
 session handoffs; do not remove the reasoning or measurements they refer to. Working
-state belongs in docs/TODOS.md and raw verification logs belong in ignored build/.
+state belongs in docs/TODOS.md (local, not in git) and raw verification logs belong in ignored build/.
 Historical conclusions below describe their date, not necessarily today's behavior.
 Use AGENTS.md and docs/METHODOLOGY.md for current rules and implementation contracts.
 
@@ -4353,3 +4353,147 @@ Heap after interaction moved 18.7% (56.9 and 46.3 MB), past the first 10% or 2 M
 floor, so that floor rose to 25% or 5 MB; heap is not judged, only labelled. LoAF blocking
 moved 7.4%, inside its floor. The job took 38 minutes, 37.5 of them benchmarking: about
 4.7 minutes per load against 1.85 locally, nearly all in the interaction suite.
+
+## 2026-12-23: the code cut by 22%, with behaviour unchanged
+
+The goal was half the code with everything working at least as well. It went from 26,260 to
+20,484 lines (845,502 to 661,639 characters without whitespace). Half was not reachable without
+dropping features or checks: the site and the pipeline alone are about 11,600 of the lines that
+remain, and half was 13,130.
+
+**What was removed.** Logic written twice, plumbing that existed only because of how a file was
+split, wrappers used once, and code a library already provides. `verify_coverage.mjs` had its own
+PMTiles directory and vector-tile decoder; it now uses `pmtiles`, `pbf` and `@mapbox/vector-tile`,
+which became declared dev dependencies instead of arriving through MapLibre. `@turf/bbox` and
+`@turf/helpers` had no importers left. Five one-use shadcn wrappers became the Radix components
+they rendered. State names moved to `src/lib/states.ts`, shared by the app and the page builder:
+importing them from `map/utils` had split off an extra 3 KB chunk and added a request.
+
+**Comments went from 3,417 to 1,286 lines.** A script listed every removed comment whose numbers
+survived nowhere else in the code or docs. The useful ones were put back in shorter form beside
+the code they explain.
+
+**What was left alone on purpose.** Workflow files lost only comments, because they cannot be run
+here. The metro pickers keep separate event handlers, screen and print keep separate drawing code,
+and the page builder keeps its own snapshot reader (47 ms against 64 ms for the shared one). In
+each case one shared version needed flags to serve two callers, or was slower.
+
+**How sameness was checked.** The original test files ran against the new code, not only the
+rewritten ones. The full pipeline ran on old and new code side by side on the same UTC day, since
+its output depends on the date: 6,112 files, all identical, same release id. All 634 landing pages
+are byte-identical. A scripted walk through the screens compared text, addresses, events, map
+colours and pixels.
+
+**Speed did not change.** Nine loads of each build in alternating blocks on Chrome, medians old to
+new: first ZIP colour 5,305 to 5,273 ms, all ZIPs 14,354 to 14,327 ms, blocking time 121 to 116 ms,
+49 requests and 0 source reloads on both. Heap at load read 21.9 to 23.3 MB, inside its 5 MB
+noise floor. An earlier run with all the old loads first showed the
+new build dropping more frames on metric changes (20 against 9); alternating the order gave 5
+against 6, so that was the machine, not the code.
+
+**A bug the walk found, present before this work.** On a slow device a ZIP search could lose the
+ZIP from the address, so a copied link opened the wrong view. The router commits an address change
+as a low-priority update; an ordinary render before that commit copied the old address back into
+`useUrlState`, and the delayed viewport write then saved over the new one. With the CPU slowed 6x
+the old build lost the ZIP in 2 of 5 searches, and at 20x in 5 of 5. The reference now follows the
+router's committed address only: 0 of 10. `url-writer.test.tsx` forces that render order.
+
+**A second pass looked for losses, not sameness.** Every string, number, style rule, listener, error
+and pipeline check in the old code was matched to the new code. 71 more screens covered failed
+downloads, odd addresses, keyboard use, dragging the phone sheet, window widths and history. The new
+code was then broken on purpose, one place at a time, and both the original and the shortened tests
+ran on each of the 321 breaks: both caught the same 147, and neither caught one the other missed. One lost
+check came back: `spatial.run` pairs ZIPs with classes using `strict=True`, because the old indexed
+loop failed on a length mismatch and a plain `zip` would leave ZIPs unclassified without a word.
+
+**A second old bug: the map stayed grey after a lost graphics context.** When a browser drops the
+context and gives it back (a laptop waking, a phone tab returning), MapLibre restores the sources
+and layers but not feature state, which holds every ZIP's colour, the selection and the metro
+outline. The `style.load` handler returned early because the ZIP source already existed. It now
+builds a new painter as it does for the fallback base map, and the map matches a fresh load.
+
+## 2026-12-23: the audit fixes
+
+Two audits on December 21 (kept local) found places where the site told visitors
+something wrong or incomplete. Jasper approved the list except the phone map credits and the
+"33,000+ ZIP codes" wording.
+
+**Louisiana: publish and say so, do not block.** Redfin has shipped blank rows for the whole state
+since the November release, and the count-based checks passed it because they counted rows. The audit
+proposed stopping the release. Jasper chose to publish everything else with a notice, because the
+other states should not wait on one. Coverage now counts values. A state Zillow covers and Redfin
+does not is left out of the comparison, named in the manifest, and named on its ZIPs and pages.
+
+**The grey rule went the other way from the audit.** The audit wanted the two-standard-error test
+extended to homes sold and listings. Measured, that test already greyed 91% of sale-price changes, and
+would have greyed about 93% of homes-sold changes, which hides the trend the map exists to show.
+Jasper's rule: grey only the strictly untrustworthy, and never most of a metric. The new test is
+fewer than 3 sales or listings, now or a year ago. It greys 20.3% of sale-price changes, 14% of active
+listings and 6.5% of list prices. The margin of error stays in print, and a value from one or two sales
+reads "very uncertain".
+
+**Odd values are shown and never used.** The three examples in the audit each came from one sale.
+Deleting them would hide what Redfin published; using them stretches color breaks and changes.
+They become null at ingest and travel separately for display, grey with an exclamation mark. The limits sit above
+everything seen in ZIPs with three or more sales.
+
+**Outliers need neighbours nearby.** Pahoa, HI was compared across 228 km. ZIPs whose 8th neighbour is
+over 50 km away are no longer tested, though they still count as neighbours for others. On the
+September 2026 file that leaves 8,214 tested and 1,128 not. The published count of significant ZIPs
+now leaves out last month's holds; it had included 145.
+
+**Forecast.** The backtest skipped its newest valid starting date through an off-by-one. The chart now
+prints how often the 80% range held (88% at one year) instead of implying it holds 80% of the time, and says why a ZIP has no forecast.
+The metro forecast stays closed.
+
+**Search covers cities, counties, states, ZIP+4 and addresses.** The names were already in the
+snapshot, so this costs no download: the index takes 34 ms once, then about 2 ms per search. Matches
+start at a word, because matching inside words made "dc" find Edcouch, TX. A search made before the
+data arrives is held and run. Failed searches that could be an address are not sent to analytics.
+
+**Comparison, chart and phone.** The compared ZIP has an outline and lives in the address. Differences
+are written out ("11 days shorter"). The chart has 1-year, 5-year and full ranges and works from the
+keyboard. On phones a selected ZIP is centred above the sheet, and the legend folds while the sheet
+is open: centring alone left the ZIP under the legend.
+
+**Local pages.** Rising and Falling were one sorted list cut at both ends, so 107 pages listed rising
+ZIPs under Falling. Frames opened two times too close because the page builder assumed 256-pixel
+tiles; pages now send the area's bounds and the map fits them. Pages open with the answer, and the 40
+metros with the most homes sold have their own share image. Visit counts would have been the better
+way to pick them, but there is no access to them from the repository. The home page has real text for readers without
+JavaScript; a normal load showed it in 0 frames.
+
+**Methodology page.** Rewritten from about 520 lines to about 330 in short, plain sections: sources, definitions,
+colors, small samples, forecast, outliers, revisions, limitations. It gained metric definitions, which
+visitors had nowhere to look up, and lost tables only a statistician would use (K by lag and by
+sample size, Bonferroni, Moran's I by neighbour count). Those stay in the manifest and in `docs/METHODOLOGY.md`. The "Low" row no longer
+counts the 8,913 ZIPs that have no sale price.
+
+**Upkeep.** The workflow check needed PyYAML and skipped itself without it, so it never ran on the Mac.
+It is now `scripts/check-workflows.mjs`, on `js-yaml` from the lockfile. Deploy runs the page tests.
+The scheduled run on the 28th fails if either source is still a month behind, which opens the usual
+issue. County names in `zcta-meta.csv` are the official ones, so nothing adds "County" to a parish.
+
+**Speed.** Three loads of each build on Chrome, slow 4G, 4x CPU: first ZIP color 5,070 and 5,078 ms, all ZIPs
+14,119 and 14,130 ms, 49 requests, 33,991 bytes before first color and 0 source reloads on both. Largest
+paint fell from 4,180 to 1,544 ms only because the home page's text now shows after 1 s on a slow
+connection; the map is not faster. Replacing that text moved layout shift from 0.003 to 0.036, under the 0.1 limit for
+"good".
+
+**Export.** The logo, the name and "Housing Market Analysis" sit at the top right, on the same two lines as
+the title, and link to the site in the preview and the PDF. They replace "Built by Domapus" in the
+footer. The header row stays when the title is off, so an exported map always names its source. The embed section
+says that what it copies is HTML.
+
+**Messages were hidden on the export screen.** Export opens as a dialog in the browser's top layer, which
+covers and blocks the rest of the page, so "copied", "Export complete" and "Export failed" had all been
+drawn underneath it. Toasts now draw inside the open dialog (`openModal` in `modal-context.ts`), and a
+test checks it.
+
+**Audits and the to-do list left the repository.** `docs/` is ignored except this file and
+`METHODOLOGY.md`, so a new audit or plan stays local without anyone remembering to exclude it.
+
+**Smaller changes.** The metric reads "Typical Home Value (ZHVI)", and the metric menu and the phone legend
+grew to fit it. Trackpad zoom is about 1.5 times the MapLibre default: the same pinch moved the map 0.66 zoom
+levels against 0.43, and the same swipe 1.01 against 0.67. A mouse wheel is unchanged (0.54). The legend's help
+opens on click like the export's; both use `HelpNote`, and the tooltip package is gone.

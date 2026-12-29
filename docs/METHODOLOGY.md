@@ -64,6 +64,16 @@ bounds, total omissions, and `latest_affected` details; historical details stay 
 the receipt to keep the manifest small on first load.
 Snapshot range validation and the release diff gate remain strict.
 
+Levels above `contracts.ODD_ABOVE` are plausible as typed but useless as a market figure,
+such as 6,916 days on market from one sale. They become null in every month, so nothing is
+computed from them, and the latest period's originals go to `redfin.odd_values`
+(`{metric: {zip: value}}`) for display only. More than 2% of a metric/month (`MAX_ODD_SHARE`)
+fails ingestion as a units change; the worst month since 2012 is 0.93%.
+
+Coverage counts a ZIP as having Redfin data only if some value is present, because Redfin
+ships rows with every value blank. `coverage.no_sales_states` lists states with at least 10
+Zillow ZIPs and no Redfin value; the gate compares coverage without them.
+
 Forecast backtests fit each origin using its observed history and production tier
 thresholds (24 and 60 observations). Evaluation starts at least 12 months after the
 last calibration origin, so calibration outcomes precede evaluation. The manifest
@@ -87,8 +97,11 @@ methodology page goes stale.
 | `COUNT_METRICS` | `classify.py` | chosen, justified | The metrics exempt from the rankable gate on their break population. See §4. |
 | Colour ramp | `choropleth.generated.ts` | **derived by script** | `scripts/palette/derive_ramp.mjs`. Checks monotone L\* and the separable span: how many classes apart colors must be to reach dE76 10 under every simulated CVD mode. The span/classes ratio must be no worse than the old 7-class ramp's 14.3%; at 14 classes the span is 2. Never hand-edit. |
 | `FULL_OPACITY` | `choropleth-painter.ts` | chosen, measured | `1`. Any value below it reintroduces the lightness confound in §5. |
+| `ODD_ABOVE` | `contracts.py` | chosen, measured | $50M sale or list price, $5,000 per square foot, 3 years on market, 100 months of supply. ZIPs with three or more sales stayed under all of them in November 2026 (at most $4,409, 632 days, 82 months). |
+| `MAX_NEIGHBOUR_KM` | `spatial.py` | chosen | `50`. A ZIP whose 8th nearest eligible neighbour is farther is not tested, but stays in other ZIPs' neighbourhoods. |
+| `MIN_SAMPLE` | `change-noise.ts` | chosen, measured | `3`. A year-over-year change or a gap between two ZIPs is grey below this many homes. Greys 20.3% of sale-price changes, 14% of active listings and 6.5% of list prices. |
 | `MAX_BBOX_SPAN_DEG` | `zip-table.ts` / `geom.py` | chosen, measured | `10`. The widest real ZCTA is 99503 (Anchorage) at 8.3966°. |
-| Feed YoY scale | `changes.py` | **derived per release** | Which of `SCALE_CANDIDATES` (1, 100) Redfin's own `median_dom_yoy` / `months_of_supply_yoy` column is on, voted against our lag-12 level difference. Published as `changes.reconciliation.feed_scale`. Missing or inconclusive evidence records `status: undetermined` per metric and logs the reason and comparison count; contradictory evidence fails. Derived rather than declared because Redfin moved DOM from x100 under a "(%)" header to x1 under "(DAYS)" for the 2026-08 release. Months of supply is still x100. |
+| Feed YoY scale | `changes.py` | **derived per release** | Which of `SCALE_CANDIDATES` (1, 100) Redfin's own `median_dom_yoy` / `months_of_supply_yoy` column is on, voted against our lag-12 level difference. Published as `changes.reconciliation.feed_scale`. Missing or inconclusive evidence records `status: undetermined` per metric and logs the reason and comparison count; contradictory evidence fails. Derived rather than declared because Redfin moved DOM from x100 under a "(%)" header to x1 under "(DAYS)" for the 2026-08 release. Months of supply made the same move for the 2026-11 release. |
 
 ---
 
@@ -149,7 +162,7 @@ Two different questions, deliberately not the same set:
 `classify.compute` asserts `sum(class_counts) == non_null` per metric, which is
 what makes conflating them impossible to ship.
 
-The break population is **per scheme**, via `classify.break_population`:
+`classify.compute` picks the break population per metric:
 
 | Metric family | Population | Why |
 |---|---|---|
@@ -252,18 +265,21 @@ runtime, so it cannot drift from the release that built the map. The cost is tha
 
 | Key | Section it drives |
 |---|---|
-| `redfin.period_begin`, `redfin.period_end`, `zhvi.period_end` | 1, sources |
-| `classes` | 2, classification |
-| `coverage.*` | 7, limitations |
-| `noise.K`, `noise.K_lag`, `noise.K_lag_used`, `noise.plateau_ratio` | 3, statistical detail |
-| `noise.K_by_sample_size`, `noise.per_metric` | 3, Tables 3 and 4 |
-| `noise.tiers`, `noise.tier_n_implied`, `noise.rankable_*` | 3, Table 1 |
-| `forecast.backtest.*` | **4 in full** — absent, the whole section disappears |
-| `spatial.*` | **5 in full** — absent, the whole section disappears |
+| `redfin.period_begin`, `redfin.period_end`, `zhvi.period_end`, `coverage.*` | Data sources |
+| `classes`, `classing[*].scheme`, `classing[*].break_gate` | Map colors |
+| `noise.tiers`, `noise.tier_n_implied`, `noise.reporting_zips`, `noise.rankable_*`, `noise.K`, `noise.per_metric.median_dom` | Small samples |
+| `redfin.odd_values` | Small samples, the exclamation-mark row; absent, the row disappears |
+| `forecast.backtest.*` | **Home value forecast in full**; absent, the section disappears |
+| `spatial.*` | **Price outliers in full**; absent, the section disappears |
 | `generated_utc` | footer |
 
-Sections 4 and 5 are conditional on purpose: a release whose forecast or spatial
+The last two sections are conditional on purpose: a release whose forecast or spatial
 stage did not run should show nothing rather than an empty table.
+
+Tier 0 holds both the ZIPs with a wide margin of error and the ZIPs with no sale price at
+all, so the page subtracts the second group (all tiers minus `reporting_zips`) before it
+prints "Low". The K-by-lag, K-by-size, Bonferroni and neighbour-count tables left the page on
+2026-12-23; the manifest still publishes them.
 
 `outlierCount()` in `src/lib/manifest.ts` reads `spatial.class_counts.LH` and
 `.HL` for the legend's toggle label. `HH` and `LL` are published but not
@@ -374,7 +390,8 @@ older period about 79% of median sale prices are exact $500 multiples (59% of li
 prices). In the newest period it is 0.0-0.1%, in all three releases checked. ZIPs whose
 sales count does not change in the next release come back at a ratio of 0.999778
 (2026-07), 0.99971 (2026-09) and 0.999706 (2026-10 file, 92% within 0.05% of it); the
-month before is exactly 1.000000. Cause unknown. The factor is negligible next to
-sampling noise. The revision that matters is late sales: a release later, 37% of ZIPs
+month before is exactly 1.000000. The factor is negligible next to
+sampling noise. Redfin's methodology page describes a likely cause: it raises its newest figures by the
+late sales it expects, and drops the adjustment after about four weeks. The revision that matters is late sales: a release later, 37% of ZIPs
 have a different sales count for that month and 4.4% a sale price more than 2% different
 (0.8% more than 10%), against 10.7% and 1.7% for the month before.

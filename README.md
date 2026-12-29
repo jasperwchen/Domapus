@@ -57,8 +57,8 @@ A Python pipeline turns two monthly source files into a few static files, the si
 ```mermaid
 flowchart LR
   subgraph SRC["Sources"]
-    R["Redfin market tracker<br/>1.34 GB, 4.99 M rows"]
-    Z["Zillow ZHVI<br/>124 MB, 321 months"]
+    R["Redfin market tracker<br/>2.05 GB, 5.05 M rows"]
+    Z["Zillow ZHVI<br/>125 MB, 321 months"]
   end
   subgraph PIPE["Monthly pipeline: Python on GitHub Actions"]
     direction LR
